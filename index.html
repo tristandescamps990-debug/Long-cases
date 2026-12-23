@@ -286,7 +286,11 @@
     </button>
     <button data-tab="library">
       <svg viewBox="0 0 24 24"><path d="M4 5h7v15H4z"/><path d="M13 5h7v15h-7z"/></svg>
-      Bibliotheek
+      Casussen
+    </button>
+    <button data-tab="ecg">
+      <svg viewBox="0 0 24 24"><path d="M2 12h4l2-6 3 12 2.5-8 1.8 4H22"/></svg>
+      ECG
     </button>
     <button data-tab="progress">
       <svg viewBox="0 0 24 24"><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></svg>
@@ -551,6 +555,450 @@
     render: function (spec) {
       if (!spec) return "";
       return spec.stripOnly ? renderStrip(spec) : render12(spec);
+    }
+  };
+})();
+
+</script>
+<script>
+/* ECGX — schematische ECG-generator met aparte voorkamer- en kamertijdlijn.
+   Ondersteunt sinus, AF, flutter, SVT, VT, junctioneel, pacemaker, AV-blokken,
+   extrasystolen, bigeminie, pauzes, WPW, U-golven, Osborn-golven, alternans en artefact.
+   Alles wordt getekend, er worden geen bestaande ECG-beelden gebruikt. */
+(function () {
+  "use strict";
+
+  var MM = 3.0, MM_PER_S = 25, STEP = 4; // ms per sample
+
+  var NORMAL = {
+    I:   { p: 0.9, q: -0.3, r: 7,  s: -1.0, t: 2.0 },
+    II:  { p: 1.3, q: -0.3, r: 11, s: -1.5, t: 3.0 },
+    III: { p: 0.6, q: -0.4, r: 5,  s: -2.0, t: 1.2 },
+    aVR: { p: -1.1, q: 0,   r: 1.0, s: -8.0, t: -2.2 },
+    aVL: { p: 0.5, q: -0.2, r: 4,  s: -1.5, t: 1.2 },
+    aVF: { p: 1.0, q: -0.3, r: 8,  s: -1.5, t: 2.0 },
+    V1:  { p: 0.5, q: 0,    r: 2,  s: -8.0, t: -0.6 },
+    V2:  { p: 0.7, q: 0,    r: 4,  s: -12.0, t: 3.0 },
+    V3:  { p: 0.8, q: -0.2, r: 7,  s: -9.0, t: 3.5 },
+    V4:  { p: 0.9, q: -0.3, r: 14, s: -5.0, t: 4.0 },
+    V5:  { p: 0.9, q: -0.4, r: 15, s: -3.0, t: 3.5 },
+    V6:  { p: 0.8, q: -0.4, r: 12, s: -1.5, t: 2.5 }
+  };
+  var ORDER = [["I", "aVR", "V1", "V4"], ["II", "aVL", "V2", "V5"], ["III", "aVF", "V3", "V6"]];
+
+  function rnd(seed) { var s = seed || 7; return function () { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; }; }
+  function gauss(t, c, w, a) { var x = (t - c) / w; return a * Math.exp(-0.5 * x * x); }
+
+  function leadParams(lead, spec) {
+    var b = NORMAL[lead] || NORMAL.II, o = (spec.leads || {})[lead] || {};
+    var p = {
+      p: o.p !== undefined ? o.p : b.p,
+      q: o.q !== undefined ? o.q : b.q,
+      r: o.r !== undefined ? o.r : b.r,
+      s: o.s !== undefined ? o.s : b.s,
+      t: o.t !== undefined ? o.t : b.t,
+      st: o.st || 0,
+      u: o.u || 0,
+      delta: o.delta || 0,
+      osborn: o.osborn || 0,
+      pInv: !!o.pInv,
+      shape: o.shape || null
+    };
+    var sc = spec.scale || 1;
+    if (spec.lowVoltage) sc *= 0.35;
+    p.r *= sc; p.s *= sc; p.q *= sc;
+    return p;
+  }
+
+  /* ---------- tijdlijnen ---------- */
+  function buildTimeline(spec, totalMs) {
+    var r = rnd(spec.seed || 11);
+    var rate = spec.rate || 72;
+    var rr = 60000 / rate;
+    var atrial = [];   // {t}
+    var vent = [];     // {t, kind:'narrow'|'wide'|'paced'|'pvc', pace:bool}
+    var rhythm = spec.rhythm || "sinus";
+    var pr = spec.pr || 160;
+    var t, i;
+
+    function pushV(t, kind, extra) {
+      var o = { t: t, kind: kind || "narrow" };
+      if (extra) for (var k in extra) o[k] = extra[k];
+      vent.push(o);
+    }
+
+    if (rhythm === "af") {
+      t = 300;
+      i = 0;
+      var jit = [0.76, 1.26, 0.88, 1.38, 0.70, 1.10, 0.96, 1.32, 0.82, 1.18];
+      while (t < totalMs) { pushV(t, "narrow"); t += rr * jit[i % jit.length]; i++; }
+    } else if (rhythm === "flutter") {
+      var ratio = spec.flutterRatio || 2;
+      var fl = 60000 / (spec.flutterRate || 300);
+      t = 400;
+      while (t < totalMs) { pushV(t, "narrow"); t += fl * ratio; }
+    } else if (rhythm === "vt") {
+      t = 200;
+      while (t < totalMs) { pushV(t, "wide"); t += rr; }
+    } else if (rhythm === "vf") {
+      // geen complexen; golfvorm wordt apart getekend
+    } else if (rhythm === "asystole") {
+      if (spec.beatsBefore) {
+        for (i = 0; i < spec.beatsBefore; i++) {
+          var tt = 300 + i * rr;
+          atrial.push({ t: tt }); pushV(tt + pr, "narrow");
+        }
+      }
+    } else if (rhythm === "svt" || rhythm === "junctional") {
+      t = 250;
+      while (t < totalMs) { pushV(t, "narrow"); t += rr; }
+    } else if (rhythm === "paced") {
+      t = 300;
+      while (t < totalMs) {
+        if (spec.pacedAtrial) atrial.push({ t: t, paced: true });
+        var mis = spec.captureFail && (Math.round((t - 300) / rr) % 3 === 1);
+        pushV(t + (spec.pacedAtrial ? pr : 0), "paced", { pace: true, noCapture: !!mis });
+        t += rr;
+      }
+    } else {
+      // sinus (met eventuele AV-geleidingsstoornis)
+      var av = spec.av || null;
+      var atrialRate = spec.atrialRate || rate;
+      var arr = 60000 / atrialRate;
+      var n = 0, cycle = 0;
+      var jitters = spec.rrJitter ? [1 - spec.rrJitter, 1 + spec.rrJitter * 0.6, 1 + spec.rrJitter, 1 - spec.rrJitter * 0.5] : null;
+      for (t = 300; t < totalMs; t += (jitters ? arr * jitters[n % jitters.length] : arr)) {
+        atrial.push({ t: t });
+        var conducts = true, thisPr = pr;
+        if (av === "1st") { thisPr = spec.pr || 240; }
+        else if (av === "wenckebach") {
+          var seq = spec.wenckebach || [170, 220, 280, null];
+          var v = seq[cycle % seq.length];
+          cycle++;
+          if (v === null) conducts = false; else thisPr = v;
+        } else if (av === "mobitz2") {
+          var every = spec.blockEvery || 3;
+          if (n % every === every - 1) conducts = false;
+        } else if (av === "complete") {
+          conducts = false;
+        }
+        if (conducts) pushV(t + thisPr, "narrow");
+        n++;
+      }
+      if (av === "complete") {
+        var er = 60000 / (spec.escapeRate || 38);
+        for (t = 500; t < totalMs; t += er) pushV(t, spec.escapeNarrow ? "narrow" : "wide");
+      }
+      if (spec.pause) {
+        // pauze: verwijder kamercomplexen (en P-toppen) in een venster
+        var ps = spec.pause.start, pe = ps + spec.pause.duration;
+        vent = vent.filter(function (b) { return b.t < ps || b.t > pe; });
+        if (spec.pause.sinusArrest) atrial = atrial.filter(function (a) { return a.t < ps || a.t > pe; });
+      }
+    }
+
+    // extrasystolen
+    if (spec.pvc === "bigeminie") {
+      var out = [];
+      vent.sort(function (a, b) { return a.t - b.t; });
+      for (i = 0; i < vent.length; i++) {
+        out.push(vent[i]);
+        if (i % 2 === 0) {
+          var nt = vent[i].t + (vent[i + 1] ? (vent[i + 1].t - vent[i].t) * 0.52 : rr * 0.52);
+          out.push({ t: nt, kind: "pvc" });
+        }
+      }
+      vent = out.filter(function (b, idx, arr2) { return idx === 0 || b.t - arr2[idx - 1].t > 180; });
+    } else if (typeof spec.pvcAt === "object" && spec.pvcAt && spec.pvcAt.length) {
+      spec.pvcAt.forEach(function (ms) { vent.push({ t: ms, kind: "pvc" }); });
+    }
+    if (typeof spec.pacAt === "object" && spec.pacAt && spec.pacAt.length) {
+      spec.pacAt.forEach(function (ms) {
+        atrial.push({ t: ms - 150, early: true });
+        vent.push({ t: ms, kind: "narrow" });
+      });
+    }
+
+    vent.sort(function (a, b) { return a.t - b.t; });
+    atrial.sort(function (a, b) { return a.t - b.t; });
+    return { atrial: atrial, vent: vent, rr: rr, rand: r };
+  }
+
+  /* ---------- golfvormen ---------- */
+  function renderSamples(lead, spec, totalMs, tl) {
+    var p = leadParams(lead, spec);
+    var n = Math.ceil(totalMs / STEP);
+    var y = new Float64Array(n);
+    var i, k, idx;
+    var qrsW = spec.qrsWidth || 90;
+    var wideW = spec.wideWidth || 162;
+    var qtAdd = spec.qt ? spec.qt : 0;
+    var rhythm = spec.rhythm || "sinus";
+
+    function at(ms) { return Math.round(ms / STEP); }
+
+    // P-toppen
+    tl.atrial.forEach(function (a) {
+      var amp = p.p * (p.pInv ? -1 : 1) * (a.early ? 1.25 : 1);
+      var w = spec.pWide ? 42 : 26;
+      var c = at(a.t);
+      for (k = -20; k <= 20; k++) {
+        idx = c + k;
+        if (idx >= 0 && idx < n) y[idx] += gauss(k * STEP, 0, w, amp);
+      }
+      if (a.paced) {
+        var ai = Math.max(0, c - 7);
+        if (ai < n) { y[ai] += 5.0; if (ai + 1 < n) y[ai + 1] += 5.0; }
+      }
+      if (spec.pBiphasic && lead === "V1") {
+        for (k = 0; k <= 22; k++) { idx = c + k; if (idx < n) y[idx] += gauss(k * STEP, 55, 26, -Math.abs(amp) * 1.1); }
+      }
+    });
+
+    // PR-depressie (bv. bij pericarditis): segment tussen P en QRS omlaag
+    if (spec.prDepression) {
+      var pd = (spec.prDepression === true ? 0.8 : spec.prDepression) * (lead === "aVR" ? -1 : 1);
+      tl.atrial.forEach(function (a) {
+        var c0 = at(a.t + 40), c1 = at(a.t + (spec.pr || 160));
+        for (var j = c0; j < c1; j++) if (j >= 0 && j < n) y[j] -= pd;
+      });
+    }
+
+    // kamercomplexen
+    tl.vent.forEach(function (b, bi) {
+      var ectopic = b.kind === "wide" || b.kind === "pvc" || b.kind === "paced";
+      var wide = ectopic || !!spec.wideQRS;      // wideQRS: bv. bundeltakblok op sinusslagen
+      var W = ectopic ? wideW : qrsW;
+      var c = at(b.t);
+      var rAmp = p.r, sAmp = p.s, qAmp = p.q, tAmp = p.t;
+
+      if (ectopic) {
+        rAmp = (p.r - p.s) * 0.72 * (spec.ectopicFlip ? -1 : 1);
+        sAmp = -rAmp * 0.45;
+        qAmp = 0;
+        tAmp = (spec.keepT || ((spec.leads || {})[lead] || {}).t !== undefined)
+          ? p.t
+          : -Math.sign(rAmp) * Math.max(3.5, Math.abs(p.t) * 1.8); // discordante T
+      }
+      if (spec.alternans) { var f = bi % 2 === 0 ? 1 : 0.62; rAmp *= f; sAmp *= f; }
+      if (spec.torsade) {
+        var env = Math.sin(bi / 3.2) ;
+        rAmp = Math.abs(rAmp) * (env >= 0 ? 1 : -1) * (0.35 + 0.75 * Math.abs(env));
+        sAmp = -rAmp * 0.4;
+        tAmp = -Math.sign(rAmp) * 2;
+      }
+
+      // spike zonder opgewekt complex: verlies van capture
+      if (b.noCapture) {
+        idx = c - 2; if (idx >= 0 && idx < n) y[idx] += 6.0;
+        idx = c - 1; if (idx >= 0 && idx < n) y[idx] += 6.0;
+        idx = c;     if (idx >= 0 && idx < n) y[idx] += -1.2;
+        return;
+      }
+      // pacemakerspike
+      if (b.pace) {
+        idx = c - 2; if (idx >= 0 && idx < n) y[idx] += 6.0;
+        idx = c - 1; if (idx >= 0 && idx < n) y[idx] += 6.0;
+        idx = c;     if (idx >= 0 && idx < n) y[idx] += -1.2;
+      }
+      // deltagolf (WPW)
+      if (p.delta) {
+        var dN = Math.round(70 / STEP);
+        for (k = -dN; k < 0; k++) {
+          idx = c + k;
+          if (idx >= 0 && idx < n) y[idx] += p.delta * Math.pow(1 + k / dN, 1.4);
+        }
+      }
+      // QRS-vorm: smal = q/r/s, breed = bolvormig monofasisch complex
+      var qEnd = W * 0.16, rEnd = W * 0.52;
+      for (k = 0; k <= Math.ceil(W / STEP); k++) {
+        var tms = k * STEP, v;
+        if (wide) {
+          var u = tms / W;                      // 0..1 over het complex
+          v = shapeValue(p.shape, u, rAmp, sAmp);
+        } else if (tms < qEnd) v = qAmp * (tms / Math.max(1, qEnd));
+        else if (tms < rEnd) { var fr = (tms - qEnd) / Math.max(1, rEnd - qEnd); v = qAmp * (1 - fr) + rAmp * fr; }
+        else { var fs = (tms - rEnd) / Math.max(1, W - rEnd); v = rAmp * (1 - fs) + sAmp * fs; }
+        idx = c + k;
+        if (idx >= 0 && idx < n) y[idx] += v;
+      }
+      // ST en T
+      var stStart = W, stLen = (spec.stLen || 80) + qtAdd * 0.25;
+      var tCenter = stStart + stLen + 90 + qtAdd * 0.5;
+      var tWidth = spec.tWide ? 90 : 62;
+      var stLevel = (b.kind === "pvc" || b.kind === "wide") ? -Math.sign(rAmp) * 1.2 : p.st;
+      if (ectopic && b.kind === "paced") stLevel = -Math.sign(rAmp) * 1.0;
+      for (k = Math.ceil(W / STEP); k <= Math.ceil((tCenter + 3 * tWidth) / STEP); k++) {
+        var ms = k * STEP;
+        var val = 0;
+        if (ms <= stStart + stLen) val += stLevel;
+        else val += stLevel * Math.max(0, 1 - (ms - stStart - stLen) / 160);
+        val += gauss(ms, tCenter, tWidth, tAmp);
+        if (p.u) val += gauss(ms, tCenter + 170, 55, p.u);
+        idx = c + k;
+        if (idx >= 0 && idx < n) y[idx] += val;
+      }
+      // Osborn-golf (J-golf)
+      if (p.osborn) {
+        for (k = 0; k <= Math.ceil(70 / STEP); k++) {
+          idx = c + Math.ceil(W / STEP) + k;
+          if (idx >= 0 && idx < n) y[idx] += gauss(k * STEP, 25, 22, p.osborn);
+        }
+      }
+    });
+
+    // achtergrondpatronen
+    for (i = 0; i < n; i++) {
+      var ms = i * STEP;
+      if (rhythm === "af") y[i] += (Math.sin(ms / 10.5) + Math.sin(ms / 6.7) + Math.sin(ms / 17.3)) * 0.13;
+      if (rhythm === "flutter") {
+        var per = 60000 / (spec.flutterRate || 300);
+        var x = (ms % per) / per;
+        y[i] += (x < 0.72 ? -x * 1.5 : (x - 0.72) * 3.9) * (lead === "II" || lead === "III" || lead === "aVF" || lead === "V1" ? 1 : 0.35);
+      }
+      if (rhythm === "vf") {
+        y[i] += Math.sin(ms / 42) * 5 + Math.sin(ms / 17) * 3 + Math.sin(ms / 9) * 1.8;
+      }
+      if (spec.wander) y[i] += Math.sin(ms / 900) * (spec.wander || 0);
+      if (spec.artifact) {
+        // spieractiviteit / bewegingsartefact in een venster
+        var a0 = spec.artifact.start || 0, a1 = a0 + (spec.artifact.duration || totalMs);
+        if (ms >= a0 && ms <= a1) y[i] += (Math.sin(ms * 1.7) + Math.sin(ms * 3.1) + Math.sin(ms * 0.9)) * (spec.artifact.amp || 1.6);
+      }
+      if (spec.noise) y[i] += (Math.sin(ms * 2.3) + Math.sin(ms * 5.1)) * spec.noise * 0.3;
+    }
+    return y;
+  }
+
+  function bump(u, a, b) {
+    if (u < a || u > b) return 0;
+    return Math.sin(Math.PI * (u - a) / (b - a));
+  }
+
+  /* vorm van een breed QRS-complex, per afleiding */
+  function shapeValue(shape, u, rAmp, sAmp) {
+    if (shape === "rsr") {            // M-vorm: kleine r, S, dan hoge R' (bv. V1 bij rechterbundeltakblok)
+      return rAmp * 0.45 * bump(u, 0, 0.30) + sAmp * 0.55 * bump(u, 0.28, 0.52) + rAmp * 0.95 * bump(u, 0.50, 1);
+    }
+    if (shape === "qs") {             // diep monofasisch negatief (bv. V1-V3 bij linkerbundeltakblok)
+      return -Math.abs(rAmp) * Math.pow(bump(u, 0, 1), 1.15);
+    }
+    if (shape === "notched") {        // brede, genotchte R (bv. I en V6 bij linkerbundeltakblok)
+      return rAmp * (0.9 * bump(u, 0, 0.55) + 1.0 * bump(u, 0.42, 1)) * 0.8;
+    }
+    if (shape === "slurredS") {       // smalle r met brede, trage S (bv. I en V6 bij rechterbundeltakblok)
+      return rAmp * 0.55 * bump(u, 0, 0.30) + sAmp * 1.1 * Math.pow(bump(u, 0.26, 1), 0.9);
+    }
+    var skew = u < 0.45 ? 1 : 0.92;
+    var h = Math.pow(bump(u, 0, 1), 1.25);
+    var v = rAmp * h * skew;
+    if (u > 0.82) v += sAmp * 0.35 * (u - 0.82) / 0.18;
+    return v;
+  }
+
+  function path(y, x0, y0, msToPx) {
+    var d = "", i;
+    for (i = 0; i < y.length; i++) {
+      var x = x0 + i * STEP * msToPx;
+      var yy = y0 - y[i] * MM;
+      d += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + yy.toFixed(1);
+    }
+    return d;
+  }
+
+  function grid(w, h) {
+    var s = '<rect width="' + w + '" height="' + h + '" fill="var(--ecg-bg)"/>';
+    var x, y;
+    s += '<g stroke="var(--ecg-grid-s)" stroke-width="0.5">';
+    for (x = 0; x <= w; x += MM) s += '<line x1="' + x.toFixed(1) + '" y1="0" x2="' + x.toFixed(1) + '" y2="' + h + '"/>';
+    for (y = 0; y <= h; y += MM) s += '<line x1="0" y1="' + y.toFixed(1) + '" x2="' + w + '" y2="' + y.toFixed(1) + '"/>';
+    s += "</g><g stroke=\"var(--ecg-grid-l)\" stroke-width=\"1\">";
+    for (x = 0; x <= w; x += MM * 5) s += '<line x1="' + x.toFixed(1) + '" y1="0" x2="' + x.toFixed(1) + '" y2="' + h + '"/>';
+    for (y = 0; y <= h; y += MM * 5) s += '<line x1="0" y1="' + y.toFixed(1) + '" x2="' + w + '" y2="' + y.toFixed(1) + '"/>';
+    return s + "</g>";
+  }
+
+  function esc(t) {
+    return String(t == null ? "" : t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function render12(spec) {
+    var colMm = 58, rowMm = 30, padMm = 6;
+    var colMs = (colMm / MM_PER_S) * 1000;
+    var w = (colMm * 4 + padMm * 2) * MM;
+    var rows = 3 + (spec.strip === false ? 0 : 1);
+    var h = (rowMm * rows + padMm * 2) * MM;
+    var msToPx = (MM_PER_S * MM) / 1000;
+    var totalStrip = (colMm * 4 / MM_PER_S) * 1000;
+    var tl = buildTimeline(spec, totalStrip + 500);
+
+    var svg = '<svg viewBox="0 0 ' + w.toFixed(0) + " " + h.toFixed(0) + '" class="ecg-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Schematisch ECG">';
+    svg += grid(w, h);
+    svg += '<g fill="none" stroke="var(--ecg-trace)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">';
+    for (var r = 0; r < 3; r++) {
+      for (var c = 0; c < 4; c++) {
+        var lead = ORDER[r][c];
+        var full = renderSamples(lead, spec, totalStrip + 500, tl);
+        // venster van deze kolom knippen
+        var from = Math.round((c * colMs) / STEP), to = Math.round(((c + 1) * colMs - 120) / STEP);
+        var seg = full.slice(from, to);
+        var x0 = (padMm + c * colMm) * MM;
+        var y0 = (padMm + rowMm * r + rowMm / 2) * MM;
+        svg += '<path d="' + path(seg, x0, y0, msToPx) + '"/>';
+      }
+    }
+    if (rows === 4) {
+      var sl = spec.stripLead || "II";
+      var sfull = renderSamples(sl, spec, totalStrip + 500, tl);
+      svg += '<path d="' + path(sfull.slice(0, Math.round(totalStrip / STEP)), padMm * MM, (padMm + rowMm * 3 + rowMm / 2) * MM, msToPx) + '"/>';
+    }
+    svg += "</g>";
+    svg += '<g fill="var(--ecg-label)" font-size="' + (3.4 * MM).toFixed(0) + '" font-family="ui-monospace, monospace">';
+    for (var r2 = 0; r2 < 3; r2++) for (var c2 = 0; c2 < 4; c2++) {
+      svg += '<text x="' + ((padMm + c2 * colMm + 1) * MM).toFixed(0) + '" y="' + ((padMm + rowMm * r2 + 5) * MM).toFixed(0) + '">' + esc(ORDER[r2][c2]) + "</text>";
+    }
+    if (rows === 4) svg += '<text x="' + ((padMm + 1) * MM).toFixed(0) + '" y="' + ((padMm + rowMm * 3 + 5) * MM).toFixed(0) + '">' + esc(spec.stripLead || "II") + "</text>";
+    svg += "</g></svg>";
+    return svg;
+  }
+
+  function renderStrip(spec) {
+    var seconds = spec.seconds || 10;
+    var perRow = Math.min(seconds, 5);
+    var rowsN = Math.ceil(seconds / perRow);
+    var rowMm = 26, padMm = 5;
+    var wMm = perRow * MM_PER_S;
+    var w = (wMm + padMm * 2) * MM;
+    var h = (rowMm * rowsN + padMm * 2) * MM;
+    var msToPx = (MM_PER_S * MM) / 1000;
+    var totalMs = seconds * 1000;
+    var tl = buildTimeline(spec, totalMs + 500);
+    var lead = spec.stripLead || "II";
+    var full = renderSamples(lead, spec, totalMs + 500, tl);
+
+    var svg = '<svg viewBox="0 0 ' + w.toFixed(0) + " " + h.toFixed(0) + '" class="ecg-svg" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ritmestrook">';
+    svg += grid(w, h);
+    svg += '<g fill="none" stroke="var(--ecg-trace)" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">';
+    for (var i = 0; i < rowsN; i++) {
+      var from = Math.round((i * perRow * 1000) / STEP);
+      var to = Math.round(((i + 1) * perRow * 1000) / STEP);
+      svg += '<path d="' + path(full.slice(from, to), padMm * MM, (padMm + rowMm * i + rowMm / 2) * MM, msToPx) + '"/>';
+    }
+    svg += "</g>";
+    var lblTxt = lead + " \u00b7 25 mm/s";
+    var lblX = padMm * MM + 4, lblY = (padMm + 4) * MM;
+    svg += '<rect x="' + (lblX - 3).toFixed(0) + '" y="' + (lblY - 3.0 * MM).toFixed(0) + '" width="' +
+      (lblTxt.length * 1.95 * MM).toFixed(0) + '" height="' + (4.0 * MM).toFixed(0) +
+      '" fill="var(--ecg-bg)" opacity="0.88"/>';
+    svg += '<g fill="var(--ecg-label)" font-size="' + (3.2 * MM).toFixed(0) + '" font-family="ui-monospace, monospace">' +
+      '<text x="' + lblX.toFixed(0) + '" y="' + lblY.toFixed(0) + '">' + esc(lblTxt) + "</text></g>";
+    return svg + "</svg>";
+  }
+
+  window.ECGX = {
+    render: function (spec) {
+      if (!spec) return "";
+      return spec.strook ? renderStrip(spec) : render12(spec);
     }
   };
 })();
@@ -7230,6 +7678,1518 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
 
 </script>
 <script>
+/* ECG-bibliotheek, reeks 1: normaal en varianten, ritme, geleiding.
+   Alle tracés worden door de app zelf getekend op basis van parameters. */
+(function () {
+  var RBBB = {
+    V1: { shape: "rsr", r: 4, s: -3, t: -1.6 }, V2: { shape: "rsr", r: 4, s: -4, t: -1.2 },
+    V3: { shape: "rsr", r: 5, s: -5 }, I: { shape: "slurredS", r: 6, s: -3 },
+    aVL: { shape: "slurredS", r: 4, s: -2 }, V5: { shape: "slurredS", r: 12, s: -3 },
+    V6: { shape: "slurredS", r: 10, s: -3 }
+  };
+  var LBBB = {
+    V1: { shape: "qs", r: 9, t: 3 }, V2: { shape: "qs", r: 12, t: 4 }, V3: { shape: "qs", r: 10, t: 3 },
+    I: { shape: "notched", r: 9, t: -2 }, aVL: { shape: "notched", r: 7, t: -1.5 },
+    V5: { shape: "notched", r: 14, t: -3 }, V6: { shape: "notched", r: 12, t: -3 }
+  };
+  var LAFB = {
+    I: { r: 9, q: -0.4, s: -0.5 }, aVL: { r: 10, q: -0.5, s: -0.5 },
+    II: { r: 2, s: -8 }, III: { r: 1.5, s: -10 }, aVF: { r: 2, s: -9 }
+  };
+
+window.VBN_ECG = (window.VBN_ECG || []).concat([
+
+/* ===================== NORMAAL EN VARIANTEN ===================== */
+{
+  id: "ecg-001", cat: "Normaal en varianten", niveau: 1, type: "12",
+  context: "Man van 34, sportkeuring, geen klachten.",
+  spec: { rate: 72 },
+  vraag: "Hoe beoordeel je dit ECG?",
+  opties: [
+    { t: "Normaal sinusritme, geen afwijkingen", c: true, why: "Frequentie 72, elke P wordt gevolgd door een smal QRS, PR en QTc normaal, normale as, geen ST-T-afwijkingen. Dit is de referentie waarmee je alle andere ECG's vergelijkt." },
+    { t: "Eerstegraads AV-blok", c: false, why: "Daarvoor moet de PR-tijd langer zijn dan 200 ms, oftewel meer dan één groot hokje." },
+    { t: "Sinustachycardie", c: false, why: "Pas vanaf 100/min." },
+    { t: "Linkerventrikelhypertrofie", c: false, why: "De precordiale voltages blijven binnen de normale grenzen." }
+  ],
+  lezing: {
+    frequentie: "72/min (300 gedeeld door ongeveer 4 grote hokjes tussen twee R-toppen)",
+    ritme: "Sinusritme: positieve P in I, II en aVF, negatief in aVR, elke P gevolgd door een QRS",
+    as: "Normaal: QRS positief in I en in aVF",
+    intervallen: "PR ongeveer 160 ms, QRS 90 ms, QT normaal voor de frequentie",
+    morfologie: "Normale R-progressie van V1 naar V6, kleine septale q in I, aVL, V5 en V6",
+    stt: "Geen ST-elevatie of -depressie, T-toppen concordant met het QRS"
+  },
+  diagnose: "Normaal ECG.",
+  beleid: "Geen verdere actie. Leg dit beeld vast als je ijkpunt: snelheid, ritme, as, intervallen, morfologie, ST-T — in die vaste volgorde, elke keer."
+},
+{
+  id: "ecg-002", cat: "Normaal en varianten", niveau: 1, type: "12",
+  context: "Vrouw van 24, wielrenster, routine-ECG. Geen klachten, geen syncope.",
+  spec: { rate: 46 },
+  vraag: "Wat zie je?",
+  opties: [
+    { t: "Sinusbradycardie", c: true, why: "Sinusritme onder 60/min. Bij een getrainde jonge sporter zonder klachten is dit fysiologisch, door een hoge vagale tonus." },
+    { t: "Junctioneel escaperitme", c: false, why: "Dan zijn er geen normale voorafgaande P-toppen, of ze zijn negatief in II." },
+    { t: "Tweedegraads AV-blok", c: false, why: "Er vallen geen QRS-complexen uit; elke P wordt geleid." },
+    { t: "Sinusarrest", c: false, why: "Er zijn geen pauzes; het ritme is regelmatig." }
+  ],
+  lezing: {
+    frequentie: "46/min",
+    ritme: "Regelmatig sinusritme, elke P gevolgd door een QRS",
+    as: "Normaal",
+    intervallen: "PR normaal, QRS smal",
+    morfologie: "Geen hypertrofiecriteria, normale R-progressie",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Sinusbradycardie, fysiologisch bij een getrainde sporter.",
+  beleid: "Geen behandeling bij een asymptomatische sporter. Wel uitwerken bij duizeligheid, syncope of inspanningsintolerantie, en bij bradycardie denk je ook aan hypothyreoïdie, medicatie (bètablokkers), slaapapneu en elektrolytstoornissen."
+},
+{
+  id: "ecg-003", cat: "Normaal en varianten", niveau: 1, type: "12",
+  context: "Vrouw van 29 op spoed met koorts van 39,2 °C en een urineweginfectie.",
+  spec: { rate: 122 },
+  vraag: "Wat is het ritme?",
+  opties: [
+    { t: "Sinustachycardie", c: true, why: "Regelmatig, smal QRS, met voor elk QRS een normale P-top. Bij frequenties boven 130 verdwijnt de P soms in de voorafgaande T — zoek ze dan in V1 en in de ritmestrook." },
+    { t: "AVNRT", c: false, why: "Die is meestal sneller (150–220), begint en stopt abrupt, en P-toppen zijn niet of nauwelijks zichtbaar." },
+    { t: "Voorkamerflutter met 2:1 blok", c: false, why: "Dan zie je zaagtandgolven en ligt de frequentie typisch vast rond 150." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Die is onregelmatig onregelmatig zonder P-toppen." }
+  ],
+  lezing: {
+    frequentie: "122/min",
+    ritme: "Sinustachycardie, regelmatig",
+    as: "Normaal",
+    intervallen: "PR normaal, QRS smal, QT verkort door de hoge frequentie",
+    morfologie: "Normale R-progressie",
+    stt: "Geen ischemische afwijkingen"
+  },
+  diagnose: "Sinustachycardie bij koorts en infectie.",
+  beleid: "Sinustachycardie is bijna altijd een symptoom, geen diagnose: zoek de oorzaak — koorts, pijn, hypovolemie, bloeding, anemie, longembool, hyperthyreoïdie, onttrekking, medicatie. Behandel de oorzaak, niet de frequentie."
+},
+{
+  id: "ecg-004", cat: "Normaal en varianten", niveau: 1, type: "strook",
+  context: "Jongen van 17, ECG tijdens een schoolonderzoek.",
+  spec: { strook: true, seconds: 10, rate: 66, rrJitter: 0.2 },
+  vraag: "Het ritme is licht onregelmatig. Wat is dit?",
+  opties: [
+    { t: "Sinusaritmie", c: true, why: "De P-toppen zijn identiek en de PR-tijd is constant; alleen de afstand tussen de slagen wisselt, meestal met de ademhaling. Fysiologisch en frequent bij jongeren." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Daar ontbreken de P-toppen volledig en is de onregelmatigheid volstrekt willekeurig." },
+    { t: "Voorkamerextrasystolen", c: false, why: "Dan zie je vroege slagen met een afwijkende P-top, gevolgd door een pauze." },
+    { t: "Tweedegraads AV-blok", c: false, why: "Er valt geen enkel QRS uit." }
+  ],
+  lezing: {
+    frequentie: "Gemiddeld ongeveer 66/min",
+    ritme: "Sinusritme met respiratoire variatie van de RR-afstand",
+    as: "Niet beoordeelbaar op één afleiding",
+    intervallen: "Constante PR-tijd",
+    morfologie: "Identieke P-toppen en QRS-complexen",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Respiratoire sinusaritmie, een normaalvariant.",
+  beleid: "Geen actie. Het verschil met pathologische onregelmatigheid zit in de constante P-morfologie en PR-tijd: kijk eerst naar de P, dan pas naar de RR-afstand."
+},
+{
+  id: "ecg-005", cat: "Normaal en varianten", niveau: 2, type: "12",
+  context: "Man van 26 op spoed met scherpe pijn op de borst na het sporten. Hemodynamisch stabiel.",
+  spec: { rate: 64, leads: { V2: { st: 2.0, t: 7 }, V3: { st: 2.2, t: 8 }, V4: { st: 1.8, t: 7 }, V5: { st: 1.2, t: 5 }, II: { st: 0.8, t: 4 } } },
+  vraag: "Wat is de meest waarschijnlijke verklaring voor de ST-elevatie?",
+  opties: [
+    { t: "Vroege repolarisatie", c: true, why: "Concave ST-elevatie met een duidelijke J-punt-notch, vooral precordiaal, met hoge symmetrische T-toppen, bij een jonge gezonde persoon, zonder reciproke depressie en zonder evolutie in de tijd." },
+    { t: "Anterieure STEMI", c: false, why: "Daar verwacht je convexe elevatie, reciproke depressie, een evoluerend beeld en verhoogde troponines bij een patiënt die er ziek uitziet." },
+    { t: "Pericarditis", c: false, why: "Die geeft meestal diffuse elevatie in bijna alle afleidingen met PR-depressie, en pleuritische pijn die verbetert bij voorovergebogen zitten." },
+    { t: "Linkerbundeltakblok", c: false, why: "Het QRS is hier smal." }
+  ],
+  lezing: {
+    frequentie: "64/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal, smal QRS",
+    morfologie: "Goede R-progressie, J-punt-notch in V3–V4",
+    stt: "Concave ST-elevatie van 1–2 mm in V2–V5 met hoge T-toppen, geen reciproke depressie"
+  },
+  diagnose: "Vroege repolarisatie, een benigne variant.",
+  beleid: "Vergelijk met oudere ECG's — stabiliteit over de jaren is het sterkste argument. Beoordeel klinisch: aard van de pijn, risicofactoren, troponine volgens protocol. Blijft er twijfel, herhaal dan het ECG en de troponine; onveranderde ST-elevatie zonder dynamiek pleit tegen een infarct."
+},
+{
+  id: "ecg-006", cat: "Normaal en varianten", niveau: 2, type: "12",
+  context: "Man van 22, profvoetballer, verplicht sportmedisch onderzoek.",
+  spec: { rate: 48, leads: { V5: { r: 26, t: 5 }, V6: { r: 22, t: 4 }, V1: { s: -14 }, V2: { s: -16, st: 1.6, t: 7 }, V3: { st: 1.8, t: 7 } } },
+  vraag: "Welke bevindingen zijn hier verwacht en onschuldig?",
+  opties: [
+    { t: "Sinusbradycardie, hoge QRS-voltages en vroege repolarisatie", c: true, why: "Dit zijn de klassieke trainingsgerelateerde bevindingen: verhoogde vagale tonus en fysiologische hypertrofie. Ze vragen geen verdere uitwerking bij een asymptomatische sporter zonder familiale belasting." },
+    { t: "Hoge voltages wijzen hier altijd op hypertrofische cardiomyopathie", c: false, why: "Voltagecriteria alleen zijn bij sporters weinig specifiek. Verdacht zijn juist T-negativiteit in de laterale afleidingen, pathologische Q-golven, ST-depressie en linkerasdeviatie." },
+    { t: "De bradycardie vraagt een pacemaker", c: false, why: "Niet bij een asymptomatische sporter." },
+    { t: "De ST-elevatie betekent een infarct", c: false, why: "Het patroon is concaaf met hoge T-toppen, zonder reciproke depressie of klachten." }
+  ],
+  lezing: {
+    frequentie: "48/min",
+    ritme: "Sinusbradycardie",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Verhoogde precordiale voltages zonder laterale repolarisatiestoornis",
+    stt: "Vroege repolarisatie in V2–V3"
+  },
+  diagnose: "Sportershart: fysiologische aanpassing.",
+  beleid: "Geen verdere uitwerking zonder klachten of familiale belasting. Alarmtekens die wel uitwerking vragen: T-negativiteit lateraal of inferolateraal, ST-depressie, pathologische Q-golven, compleet linkerbundeltakblok, verlengd QT, Brugada-patroon of ventriculaire ritmestoornissen."
+},
+{
+  id: "ecg-007", cat: "Normaal en varianten", niveau: 2, type: "12",
+  context: "Vrouw van 58 op de raadpleging. De verpleegkundige meldt een 'raar ECG'.",
+  spec: { rate: 74, leads: { I: { p: -0.9, r: -6, q: 0.3, s: 1.0, t: -2.0 }, aVR: { p: 1.1, r: 8, s: -1, t: 2.2 }, II: { p: 0.6, r: 4 }, III: { p: 1.1, r: 9 }, aVL: { p: -0.5, r: -4, t: -1.2 } } },
+  vraag: "Wat is hier het probleem?",
+  opties: [
+    { t: "Verwisselde armelektroden", c: true, why: "Afleiding I is volledig negatief (P, QRS en T) terwijl aVR juist positief is, en de precordiale afleidingen zijn normaal. Dat is het patroon van omgewisselde arm-elektroden, niet van ziekte." },
+    { t: "Dextrocardie", c: false, why: "Dan zie je naast het negatieve beeld in I ook een omgekeerde R-progressie precordiaal, met afnemende R van V1 naar V6." },
+    { t: "Lateraal infarct", c: false, why: "Dat geeft Q-golven en ST-afwijkingen in I, aVL, V5 en V6, niet een volledig gespiegelde afleiding I." },
+    { t: "Hyperkaliëmie", c: false, why: "Geen brede QRS-complexen of spitse T-toppen." }
+  ],
+  lezing: {
+    frequentie: "74/min",
+    ritme: "Sinusritme",
+    as: "Schijnbare extreme asdeviatie door de verwisseling",
+    intervallen: "Normaal",
+    morfologie: "Volledig negatieve complexen in I, positieve in aVR; normale precordiale R-progressie",
+    stt: "Pseudo-afwijkingen door de verwisseling"
+  },
+  diagnose: "Technische fout: verwisselde arm-elektroden.",
+  beleid: "Elektroden correct plaatsen en het ECG opnieuw maken vóór je enige diagnose stelt. Vuistregel: een volledig negatieve afleiding I met positieve aVR is een verwisseling tot het tegendeel bewezen is — behalve bij dextrocardie, waar ook de precordiale progressie omgekeerd is."
+},
+{
+  id: "ecg-008", cat: "Normaal en varianten", niveau: 2, type: "12",
+  context: "Man van 41, preoperatief ECG voor een knieoperatie. Geen cardiale voorgeschiedenis.",
+  spec: { rate: 70, qrsWidth: 105, leads: { V1: { shape: null, r: 5, s: -5, t: -0.8 }, V2: { r: 5, s: -8 } } },
+  vraag: "Het QRS meet ongeveer 105 ms met een rSr'-aspect in V1. Wat is dit?",
+  opties: [
+    { t: "Incompleet rechterbundeltakblok", c: true, why: "QRS tussen 100 en 120 ms met rSr' in V1. Komt frequent voor bij gezonde jongvolwassenen en is op zich onschuldig." },
+    { t: "Compleet rechterbundeltakblok", c: false, why: "Dan is het QRS 120 ms of breder." },
+    { t: "Brugada-patroon", c: false, why: "Dat vraagt een coved ST-elevatie van minstens 2 mm in V1–V2 met een negatieve T, meestal met de elektroden hoger geplaatst." },
+    { t: "Rechterventrikelhypertrofie", c: false, why: "Daarvoor verwacht je een dominante R in V1, rechterasdeviatie en vaak T-negativiteit rechts precordiaal." }
+  ],
+  lezing: {
+    frequentie: "70/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "QRS ongeveer 105 ms",
+    morfologie: "rSr' in V1 zonder verbreding boven 120 ms",
+    stt: "Geen significante afwijkingen"
+  },
+  diagnose: "Incompleet rechterbundeltakblok, normaalvariant.",
+  beleid: "Geen actie bij een asymptomatische patiënt. Wel aandacht bij klachten of een souffle: een vast gespleten tweede toon met incompleet rechterbundeltakblok kan wijzen op een atriumseptumdefect."
+},
+
+/* ===================== RITME ===================== */
+{
+  id: "ecg-009", cat: "Ritme", niveau: 1, type: "12",
+  context: "Vrouw van 71 op de raadpleging; voelt zich goed, pols onregelmatig.",
+  spec: { rate: 84, rhythm: "af" },
+  vraag: "Wat is het ritme?",
+  opties: [
+    { t: "Voorkamerfibrillatie met gecontroleerde kamerrespons", c: true, why: "Onregelmatig onregelmatig, geen herkenbare P-toppen, fijne fibrillatiegolven in de basislijn, smal QRS en een kamerfrequentie onder 100." },
+    { t: "Sinusaritmie", c: false, why: "Daar zijn de P-toppen aanwezig en identiek, met constante PR-tijd." },
+    { t: "Voorkamerflutter", c: false, why: "Die geeft regelmatige zaagtandgolven, meestal met een regelmatige kamerrespons." },
+    { t: "Multifocale atriale tachycardie", c: false, why: "Daar zie je minstens drie verschillende P-morfologieën en een frequentie boven 100." }
+  ],
+  lezing: {
+    frequentie: "Gemiddeld 84/min",
+    ritme: "Onregelmatig onregelmatig zonder P-toppen",
+    as: "Normaal",
+    intervallen: "Smal QRS; de PR-tijd is niet te bepalen",
+    morfologie: "Normale R-progressie",
+    stt: "Geen acute afwijkingen"
+  },
+  diagnose: "Voorkamerfibrillatie met gecontroleerde kamerrespons.",
+  beleid: "Twee vragen bij elke voorkamerfibrillatie: moet deze patiënt antistolling krijgen (beslis op het risicoprofiel, niet op de duur of de klachten), en is de frequentie onder controle? Zoek daarnaast de uitlokkende en onderliggende factoren: hypertensie, klepziekte, hartfalen, schildklier, alcohol, slaapapneu, infectie."
+},
+{
+  id: "ecg-010", cat: "Ritme", niveau: 1, type: "12",
+  context: "Man van 68 op spoed met hartkloppingen en kortademigheid sinds vanmorgen.",
+  spec: { rate: 148, rhythm: "af", leads: { V5: { st: -0.8 }, V6: { st: -0.8 } } },
+  vraag: "Wat is het ritme en wat is je eerste zorg?",
+  opties: [
+    { t: "Voorkamerfibrillatie met snelle kamerrespons; eerst beoordelen of hij hemodynamisch stabiel is", c: true, why: "Bij elke tachyaritmie beslist de hemodynamiek: bij hypotensie, longoedeem, ischemische pijn of bewustzijnsdaling volgt onmiddellijke elektrische cardioversie. Bij een stabiele patiënt kies je frequentiecontrole en zoek je de uitlokker." },
+    { t: "Sinustachycardie; alleen de koorts behandelen", c: false, why: "Het ritme is onregelmatig onregelmatig zonder P-toppen." },
+    { t: "Ventrikeltachycardie", c: false, why: "Het QRS is smal." },
+    { t: "AVNRT; meteen adenosine", c: false, why: "AVNRT is regelmatig; adenosine heeft hier geen plaats als behandeling, al kan het bij een regelmatige smalle tachycardie diagnostisch zijn." }
+  ],
+  lezing: {
+    frequentie: "Ongeveer 148/min",
+    ritme: "Onregelmatig onregelmatig, geen P-toppen",
+    as: "Normaal",
+    intervallen: "Smal QRS",
+    morfologie: "Normale progressie",
+    stt: "Lichte ST-depressie lateraal, frequentiegerelateerd"
+  },
+  diagnose: "Voorkamerfibrillatie met snelle kamerrespons.",
+  beleid: "Beoordeel de stabiliteit, zoek de uitlokker (infectie, longembool, ischemie, schildklier, alcohol, hartfalen), regel de frequentie, en beslis over antistolling. De lichte ST-depressie bij hoge frequentie is meestal vraaggerelateerd; herbeoordeel ze na frequentiecontrole."
+},
+{
+  id: "ecg-011", cat: "Ritme", niveau: 2, type: "12",
+  context: "Vrouw van 63 met palpitaties sinds twee dagen. Pols regelmatig, ongeveer 150/min.",
+  spec: { rate: 150, rhythm: "flutter", flutterRate: 300, flutterRatio: 2 },
+  vraag: "De frequentie is opvallend precies 150. Waaraan denk je?",
+  opties: [
+    { t: "Voorkamerflutter met 2:1 blok", c: true, why: "Een regelmatige smalle tachycardie rond 150 is flutter tot het tegendeel bewezen is: de voorkamerfrequentie bedraagt ongeveer 300 en elke tweede slag wordt geleid. Zoek de zaagtandgolven in II, III, aVF en V1." },
+    { t: "Sinustachycardie", c: false, why: "Mogelijk, maar bij precies 150 zonder duidelijke reden moet je eerst flutter uitsluiten." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Die is onregelmatig." },
+    { t: "Ventrikeltachycardie", c: false, why: "Het QRS is smal." }
+  ],
+  lezing: {
+    frequentie: "Kamerfrequentie 150/min, voorkamerfrequentie ongeveer 300/min",
+    ritme: "Regelmatig, met zaagtandgolven inferieur en in V1",
+    as: "Normaal",
+    intervallen: "Smal QRS",
+    morfologie: "Flutterglven het best zichtbaar in II, III en aVF",
+    stt: "Moeilijk te beoordelen door de overlappende flutterglven"
+  },
+  diagnose: "Typische voorkamerflutter met 2:1 geleiding.",
+  beleid: "Bij twijfel kan een vagale manoeuvre of adenosine de kamerrespons kort vertragen en de flutterglven zichtbaar maken — diagnostisch, niet therapeutisch. Antistolling volgt dezelfde regels als bij voorkamerfibrillatie. Flutter is vaak goed te behandelen met ablatie van de cavotricuspidale istmus."
+},
+{
+  id: "ecg-012", cat: "Ritme", niveau: 2, type: "strook",
+  context: "Man van 74 op de afdeling, asymptomatisch. Monitorstrook.",
+  spec: { strook: true, seconds: 10, rate: 75, rhythm: "flutter", flutterRate: 300, flutterRatio: 4 },
+  vraag: "Wat zie je in de basislijn?",
+  opties: [
+    { t: "Voorkamerflutter met 4:1 geleiding", c: true, why: "De zaagtandgolven lopen regelmatig door aan ongeveer 300/min, met één geleid complex per vier golven: kamerfrequentie dus rond 75. Juist omdat de kamerfrequentie normaal is, wordt de flutter hier gemakkelijk gemist." },
+    { t: "Normaal sinusritme", c: false, why: "Dan zou je per QRS één P-top zien, met een vlakke basislijn ertussen." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Die geeft een onregelmatige kamerrespons en chaotische, niet-regelmatige golfjes." },
+    { t: "Artefact", c: false, why: "De golven zijn strikt regelmatig en in fase met het ritme; artefact is dat niet." }
+  ],
+  lezing: {
+    frequentie: "Kamerfrequentie ongeveer 75/min",
+    ritme: "Regelmatig, zaagtandpatroon in de basislijn",
+    as: "Niet beoordeelbaar",
+    intervallen: "Smal QRS",
+    morfologie: "Vier flutterglven per QRS",
+    stt: "Niet betrouwbaar te beoordelen"
+  },
+  diagnose: "Voorkamerflutter met 4:1 geleiding.",
+  beleid: "Bekijk de basislijn altijd bewust, ook bij een normale frequentie. De indicatie voor antistolling hangt af van het risicoprofiel, niet van de kamerfrequentie — een gemiste flutter is een gemiste indicatie."
+},
+{
+  id: "ecg-013", cat: "Ritme", niveau: 2, type: "12",
+  context: "Vrouw van 31 op spoed: plots begonnen hartkloppingen, voelt zich benauwd maar is stabiel.",
+  spec: { rate: 186, rhythm: "svt", leads: { V5: { st: -0.9 }, V6: { st: -0.8 }, II: { st: -0.6 } } },
+  vraag: "Wat is de eerste behandelstap bij deze stabiele patiënte?",
+  opties: [
+    { t: "Vagale manoeuvre, bij voorkeur een gemodificeerde Valsalva", c: true, why: "Bij een regelmatige smalle tachycardie zonder instabiliteit begin je met vagale manoeuvres; de gemodificeerde Valsalva met benen omhoog na het persen is duidelijk effectiever dan de klassieke. Werkt dat niet, dan volgt adenosine." },
+    { t: "Onmiddellijke elektrische cardioversie", c: false, why: "Voorbehouden voor hemodynamische instabiliteit." },
+    { t: "Digoxine intraveneus", c: false, why: "Te traag en niet de eerste keuze." },
+    { t: "Alleen observeren", c: false, why: "Langdurige tachycardie geeft klachten en kan tachycardiomyopathie veroorzaken." }
+  ],
+  lezing: {
+    frequentie: "186/min",
+    ritme: "Regelmatig, smal QRS, geen duidelijke P-toppen",
+    as: "Normaal",
+    intervallen: "Smal QRS",
+    morfologie: "Mogelijk pseudo-R' in V1 door de retrograde P",
+    stt: "Lichte ST-depressie, frequentiegerelateerd"
+  },
+  diagnose: "Paroxismale supraventriculaire tachycardie, meest waarschijnlijk AVNRT.",
+  beleid: "Vagale manoeuvre, dan adenosine met continue ECG-registratie — die registratie is diagnostisch goud. Bij falen of instabiliteit cardioversie. Nadien bespreken: uitlokkers, en ablatie als definitieve behandeling bij recidieven."
+},
+{
+  id: "ecg-014", cat: "Ritme", niveau: 3, type: "12",
+  context: "Man van 66 met een oud infarct, nu hartkloppingen en licht in het hoofd. Bloeddruk 92/58.",
+  spec: { rate: 168, rhythm: "vt" },
+  vraag: "Wat is dit en wat doe je?",
+  opties: [
+    { t: "Ventrikeltachycardie; bij deze instabiele patiënt gesynchroniseerde cardioversie", c: true, why: "Een brede regelmatige tachycardie bij een patiënt met structureel hartlijden is ventrikeltachycardie tot het tegendeel bewezen is. Hypotensie met klachten maakt het instabiel: cardioversie onder sedatie." },
+    { t: "Supraventriculaire tachycardie met aberrantie; verapamil geven", c: false, why: "Verapamil bij een ventrikeltachycardie kan een hemodynamische collaps veroorzaken. Dat is een van de gevaarlijkste fouten op spoed." },
+    { t: "Voorkamerflutter met bundeltakblok; alleen frequentiecontrole", c: false, why: "Mogelijk in theorie, maar je behandelt bij twijfel altijd als ventrikeltachycardie." },
+    { t: "Artefact", c: false, why: "De patiënt is symptomatisch en hypotensief; het beeld is consistent over alle afleidingen." }
+  ],
+  lezing: {
+    frequentie: "168/min",
+    ritme: "Regelmatig, breed QRS",
+    as: "Vaak afwijkend",
+    intervallen: "QRS duidelijk boven 120 ms",
+    morfologie: "Monomorf; zoek AV-dissociatie, fusieslagen en capture beats",
+    stt: "Niet interpreteerbaar"
+  },
+  diagnose: "Monomorfe ventrikeltachycardie.",
+  beleid: "Instabiel: gesynchroniseerde cardioversie. Stabiel: antiaritmicum met cardioversie paraat. Daarna altijd: kalium en magnesium corrigeren, ischemie en uitlokkers zoeken, QT-verlengende medicatie schrappen, en de indicatie voor een defibrillator bespreken. Bewaar de ritmestrook — die is later het bewijsstuk."
+},
+{
+  id: "ecg-015", cat: "Ritme", niveau: 2, type: "12",
+  context: "Vrouw van 79, moe en duizelig. Neemt sinds kort een bètablokker.",
+  spec: { rate: 44, rhythm: "junctional", leads: { II: { p: 0 }, III: { p: 0 }, aVF: { p: 0 }, I: { p: 0 }, V1: { p: 0 } } },
+  vraag: "Er zijn geen P-toppen zichtbaar en het QRS is smal bij 44/min. Wat is dit?",
+  opties: [
+    { t: "Junctioneel escaperitme", c: true, why: "De AV-knoop neemt het over bij uitval van de sinusknoop, met een eigen frequentie van ongeveer 40–60 en een smal QRS, omdat de prikkel via het normale geleidingssysteem naar de kamers loopt." },
+    { t: "Ventriculair escaperitme", c: false, why: "Dat is trager (20–40) en breed." },
+    { t: "Sinusbradycardie", c: false, why: "Daar zijn de P-toppen aanwezig en positief in II." },
+    { t: "Totaal AV-blok", c: false, why: "Dan zie je P-toppen die onafhankelijk van de QRS-complexen doorlopen." }
+  ],
+  lezing: {
+    frequentie: "44/min",
+    ritme: "Regelmatig, geen zichtbare P-toppen",
+    as: "Normaal",
+    intervallen: "Smal QRS",
+    morfologie: "Retrograde P kan verborgen zijn in het QRS of er net achter liggen",
+    stt: "Geen acute afwijkingen"
+  },
+  diagnose: "Junctioneel escaperitme, hier waarschijnlijk medicamenteus uitgelokt.",
+  beleid: "Herzie de medicatie: bètablokkers, non-dihydropyridine calciumantagonisten, digoxine, amiodarone, ivabradine, clonidine. Controleer kalium en schildklierfunctie. Een escaperitme is een beschermingsmechanisme: onderdruk het niet, maar neem de oorzaak weg. Bij blijvende symptomatische bradycardie zonder omkeerbare oorzaak volgt pacemakerevaluatie."
+},
+{
+  id: "ecg-016", cat: "Ritme", niveau: 1, type: "strook",
+  context: "Man van 54, voelt af en toe een 'overslag'. Monitorstrook op de raadpleging.",
+  spec: { strook: true, seconds: 10, rate: 72, pvcAt: [2600, 7100] },
+  vraag: "Hoe noem je de twee afwijkende slagen?",
+  opties: [
+    { t: "Ventriculaire extrasystolen", c: true, why: "Vroege, brede complexen zonder voorafgaande P, met een T-golf die tegengesteld gericht is aan het QRS, gevolgd door een compensatoire pauze." },
+    { t: "Voorkamerextrasystolen", c: false, why: "Die zijn smal en hebben een vroege, afwijkende P-top vóór het QRS." },
+    { t: "Escapeslagen", c: false, why: "Die komen juist laat, na een pauze, niet vroeg." },
+    { t: "Artefact", c: false, why: "De complexen hebben een fysiologische opbouw met een eigen T-golf en een compensatoire pauze." }
+  ],
+  lezing: {
+    frequentie: "Basisritme ongeveer 72/min",
+    ritme: "Sinusritme met twee vroege brede complexen",
+    as: "Niet beoordeelbaar op één afleiding",
+    intervallen: "Basis-QRS smal; de extrasystolen zijn breed",
+    morfologie: "Unifocaal: beide extrasystolen zien er identiek uit",
+    stt: "Discordante T bij de extrasystolen, wat normaal is"
+  },
+  diagnose: "Geïsoleerde unifocale ventriculaire extrasystolen.",
+  beleid: "Bij een hartgezonde patiënt met weinig klachten volstaat geruststelling, met aandacht voor koffie, alcohol, slaaptekort en stress. Wel uitwerken bij klachten, bij een hoge last (vuistregel: meer dan ongeveer 10% van de slagen per etmaal, wegens risico op cardiomyopathie), bij polymorfe extrasystolen, bij inspanningsgebonden toename, of bij een afwijkend echocardiogram of familiale plotse dood."
+},
+{
+  id: "ecg-017", cat: "Ritme", niveau: 2, type: "strook",
+  context: "Vrouw van 61 met hartkloppingen; monitorstrook tijdens de opname.",
+  spec: { strook: true, seconds: 10, rate: 68, pvc: "bigeminie" },
+  vraag: "Welk patroon is dit?",
+  opties: [
+    { t: "Ventriculaire bigeminie", c: true, why: "Elke sinusslag wordt gevolgd door een ventriculaire extrasystole, in een vast alternerend patroon. De pols voelt daardoor vaak traag aan, omdat de extrasystolen te weinig output geven om een polsslag te maken." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Het patroon is hier juist strikt regelmatig alternerend, niet willekeurig." },
+    { t: "Tweedegraads AV-blok", c: false, why: "Er vallen geen slagen uit; er komen juist extra slagen bij." },
+    { t: "Ventrikeltachycardie", c: false, why: "Daarvoor zijn drie of meer opeenvolgende ventriculaire slagen nodig." }
+  ],
+  lezing: {
+    frequentie: "Ongeveer 68 sinusslagen met evenveel extrasystolen",
+    ritme: "Alternerend: sinusslag, extrasystole, pauze",
+    as: "Niet beoordeelbaar",
+    intervallen: "Afwisselend smal en breed",
+    morfologie: "Unifocale extrasystolen",
+    stt: "Discordante T bij de brede complexen"
+  },
+  diagnose: "Ventriculaire bigeminie.",
+  beleid: "Let op het verschil tussen de hartfrequentie op de monitor en de gevoelde pols — bij bigeminie is de polsfrequentie vaak de helft. Zoek elektrolytstoornissen, ischemie, medicatie en schildklierlijden; kwantificeer de last met een holteronderzoek en beoordeel de linkerventrikelfunctie bij een hoge last."
+},
+{
+  id: "ecg-018", cat: "Ritme", niveau: 2, type: "strook",
+  context: "Man van 47 met hartkloppingen 's avonds, vooral na koffie.",
+  spec: { strook: true, seconds: 10, rate: 70, pacAt: [2800, 6400] },
+  vraag: "Wat onderscheidt deze vroege slagen van ventriculaire extrasystolen?",
+  opties: [
+    { t: "Ze zijn smal en hebben een vroege, afwijkend gevormde P-top", c: true, why: "Voorkamerextrasystolen ontstaan boven de AV-knoop, dus het QRS blijft smal. De P-top komt vroeg en ziet er anders uit dan de sinus-P, en de pauze erna is meestal niet volledig compensatoir." },
+    { t: "Ze zijn altijd breed", c: false, why: "Alleen bij aberrante geleiding kan een voorkamerextrasystole breed uitvallen." },
+    { t: "Ze worden gevolgd door een volledig compensatoire pauze", c: false, why: "Dat is typischer voor ventriculaire extrasystolen." },
+    { t: "Ze hebben een discordante T-golf", c: false, why: "Ook typisch voor ventriculaire extrasystolen." }
+  ],
+  lezing: {
+    frequentie: "Ongeveer 70/min",
+    ritme: "Sinusritme met twee vroege supraventriculaire slagen",
+    as: "Niet beoordeelbaar",
+    intervallen: "Smal QRS bij alle slagen",
+    morfologie: "Afwijkende P-top vóór de vroege slagen",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Voorkamerextrasystolen.",
+  beleid: "Meestal onschuldig. Bespreek koffie, alcohol, nicotine, slaap en stress. Frequente voorkamerextrasystolen verhogen wel de kans op het ontwikkelen van voorkamerfibrillatie: bij klachten of risicofactoren is langere ritmeregistratie zinvol."
+},
+{
+  id: "ecg-019", cat: "Ritme", niveau: 3, type: "strook",
+  context: "Vrouw van 77 met duizeligheid en één wegraking. Monitorstrook.",
+  spec: { strook: true, seconds: 10, rate: 66, pause: { start: 3800, duration: 3400, sinusArrest: true } },
+  vraag: "Wat zie je en wat betekent het?",
+  opties: [
+    { t: "Sinusarrest met een pauze van meer dan drie seconden", c: true, why: "De volledige elektrische activiteit valt weg: geen P-toppen en geen QRS-complexen. Een pauze boven drie seconden bij een patiënt met syncope is klinisch relevant en vraagt verdere uitwerking." },
+    { t: "Tweedegraads AV-blok Mobitz II", c: false, why: "Daar lopen de P-toppen gewoon door terwijl alleen het QRS uitvalt." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Er is geen chaotische basislijn; het ritme ervoor en erna is sinusaal." },
+    { t: "Artefact door een losse elektrode", c: false, why: "Bij een losse elektrode zie je meestal een vlakke lijn met ruis en een alarm, zonder dat het ritme er naadloos uit en weer in loopt." }
+  ],
+  lezing: {
+    frequentie: "66/min vóór en na de pauze",
+    ritme: "Sinusritme met een pauze van ruim drie seconden zonder P-toppen",
+    as: "Niet beoordeelbaar",
+    intervallen: "Normaal buiten de pauze",
+    morfologie: "Geen escapeslag tijdens de pauze",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Sinusarrest, passend bij sicksinussyndroom.",
+  beleid: "Correleer de pauze met de klachten — dat is de kern. Herzie bradycardiserende medicatie, controleer schildklier en elektrolyten, en sluit slaapapneu uit. Blijft er een symptomatische pauze zonder omkeerbare oorzaak, dan is een pacemaker aangewezen."
+},
+{
+  id: "ecg-020", cat: "Ritme", niveau: 3, type: "12",
+  context: "Man van 72 met een oud voorwandinfarct, nu palpitaties. Bloeddruk 118/72, hij praat rustig.",
+  spec: { rate: 158, rhythm: "vt", atrialRate: 70 },
+  vraag: "Welk kenmerk zou de diagnose ventrikeltachycardie bewijzen?",
+  opties: [
+    { t: "AV-dissociatie, met capture- of fusieslagen", c: true, why: "Onafhankelijke P-toppen die door de tachycardie heen marcheren, en af en toe een slag die smaller is doordat de voorkamer de kamer toch bereikt, bewijzen een ventriculaire oorsprong. Ze zijn weinig gevoelig maar zeer specifiek." },
+    { t: "Een frequentie boven 150", c: false, why: "Zegt niets over de oorsprong." },
+    { t: "Een regelmatig ritme", c: false, why: "Beide kunnen regelmatig zijn." },
+    { t: "De hemodynamische stabiliteit", c: false, why: "Een gevaarlijke denkfout: een goed verdragen brede tachycardie is daarom nog geen supraventriculaire." }
+  ],
+  lezing: {
+    frequentie: "158/min",
+    ritme: "Regelmatig, breed QRS",
+    as: "Afwijkend",
+    intervallen: "QRS ruim boven 120 ms",
+    morfologie: "Monomorf; zoek dissociatie in de ritmestrook en in V1",
+    stt: "Niet interpreteerbaar"
+  },
+  diagnose: "Ventrikeltachycardie bij ischemische cardiomyopathie.",
+  beleid: "Behandel elke brede tachycardie bij structureel hartlijden als ventrikeltachycardie. Stabiel: antiaritmicum met cardioversie paraat en overleg met cardiologie. Nooit verapamil. Zoek daarna het substraat en de uitlokkers, en bespreek een defibrillator."
+},
+
+/* ===================== GELEIDING ===================== */
+{
+  id: "ecg-021", cat: "Geleiding", niveau: 1, type: "12",
+  context: "Man van 69, routine-ECG voor een operatie. Geen klachten.",
+  spec: { rate: 68, av: "1st", pr: 260 },
+  vraag: "Wat is de bevinding?",
+  opties: [
+    { t: "Eerstegraads AV-blok", c: true, why: "PR-tijd boven 200 ms — meer dan één groot hokje — terwijl elke P nog gevolgd wordt door een QRS. Op zich meestal onschuldig." },
+    { t: "Tweedegraads AV-blok", c: false, why: "Daarvoor moet minstens één QRS uitvallen." },
+    { t: "Totaal AV-blok", c: false, why: "Daar is er geen enkele relatie meer tussen P-toppen en QRS." },
+    { t: "Junctioneel ritme", c: false, why: "De P-toppen zijn aanwezig en gaan elk QRS vooraf." }
+  ],
+  lezing: {
+    frequentie: "68/min",
+    ritme: "Sinusritme, 1:1 geleiding",
+    as: "Normaal",
+    intervallen: "PR ongeveer 260 ms, QRS smal",
+    morfologie: "Normaal",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Eerstegraads AV-blok.",
+  beleid: "Zelden op zich behandelbehoeftig. Herzie wel AV-nodale medicatie, kijk naar elektrolyten en schildklier, en wees alerter bij een sterk verlengde PR-tijd met klachten of bij gelijktijdig bundeltakblok, want dan is de kans op progressie groter."
+},
+{
+  id: "ecg-022", cat: "Geleiding", niveau: 2, type: "12",
+  context: "Vrouw van 58, af en toe licht in het hoofd. Geen medicatie.",
+  spec: { rate: 72, av: "wenckebach", wenckebach: [170, 230, 300, null] },
+  vraag: "De PR-tijd neemt toe tot er een slag uitvalt. Wat is dit?",
+  opties: [
+    { t: "Tweedegraads AV-blok Mobitz I (Wenckebach)", c: true, why: "Progressieve verlenging van de PR-tijd tot één P niet geleid wordt, waarna de cyclus opnieuw begint. De RR-afstand wordt daarbij juist korter vóór de uitval — een nuttig herkenningspunt." },
+    { t: "Mobitz II", c: false, why: "Daar blijft de PR-tijd constant en valt een QRS plots uit." },
+    { t: "Eerstegraads AV-blok", c: false, why: "Daar valt geen enkele slag uit." },
+    { t: "Sinusarrest", c: false, why: "Bij Wenckebach loopt de P-top gewoon door tijdens de pauze; bij sinusarrest ontbreekt ook de P." }
+  ],
+  lezing: {
+    frequentie: "Gemiddeld ongeveer 60/min effectief",
+    ritme: "Sinusritme met periodieke uitval van een QRS",
+    as: "Normaal",
+    intervallen: "Progressief toenemende PR-tijd tot de uitval",
+    morfologie: "Smal QRS: het blok ligt in de AV-knoop",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Tweedegraads AV-blok type Mobitz I.",
+  beleid: "Meestal goedaardig, zeker bij een smal QRS en bij hoge vagale tonus; het verdwijnt vaak bij inspanning. Herzie AV-nodale medicatie. Enkel bij symptomatische bradycardie zonder omkeerbare oorzaak komt pacing in beeld."
+},
+{
+  id: "ecg-023", cat: "Geleiding", niveau: 3, type: "12",
+  context: "Man van 74 met twee wegrakingen in een maand.",
+  spec: { rate: 75, av: "mobitz2", blockEvery: 3, qrsWidth: 135, wideQRS: true, leads: { V1: { shape: "rsr", r: 4, s: -3, t: -1.4 }, I: { shape: "slurredS", r: 6, s: -3 }, V6: { shape: "slurredS", r: 10, s: -3 } } },
+  vraag: "De PR-tijd blijft constant en elke derde slag valt uit. Waarom is dit alarmerend?",
+  opties: [
+    { t: "Mobitz II met breed QRS wijst op een blok onder de AV-knoop en kan plots overgaan in een totaal blok", c: true, why: "Een infranodaal blok is onvoorspelbaar en het escaperitme eronder is traag en onbetrouwbaar. Bij syncope is dit een indicatie voor pacing, ook zonder dat er al een compleet blok is." },
+    { t: "Het is onschuldig zolang de frequentie boven 60 blijft", c: false, why: "De frequentie zegt niets over het risico op plotse progressie." },
+    { t: "Het verdwijnt altijd bij inspanning", c: false, why: "Dat geldt eerder voor Wenckebach; bij Mobitz II kan inspanning het blok juist verergeren." },
+    { t: "Het is hetzelfde als Wenckebach", c: false, why: "Het onderscheid is net klinisch bepalend." }
+  ],
+  lezing: {
+    frequentie: "Voorkamerfrequentie 75/min, kamerfrequentie lager door de uitval",
+    ritme: "Sinusritme met periodieke uitval zonder PR-verlenging",
+    as: "Normaal",
+    intervallen: "Constante PR-tijd; QRS verbreed met rechterbundeltakblokbeeld",
+    morfologie: "Breed QRS wijst op infranodale lokalisatie",
+    stt: "Secundaire repolarisatiestoornissen"
+  },
+  diagnose: "Tweedegraads AV-blok type Mobitz II met bundeltakblok.",
+  beleid: "Opnemen met monitoring, bradycardiserende medicatie stoppen, en cardiologie contacteren voor pacemakerimplantatie. Houd transcutane pacing en atropine klaar, al werkt atropine bij een infranodaal blok vaak niet en kan het de situatie zelfs verslechteren."
+},
+{
+  id: "ecg-024", cat: "Geleiding", niveau: 3, type: "12",
+  context: "Vrouw van 81, binnengebracht na een val. Pols 38/min, bloeddruk 96/54.",
+  spec: { rate: 80, av: "complete", atrialRate: 88, escapeRate: 36 },
+  vraag: "Wat is de sleutelbevinding?",
+  opties: [
+    { t: "Volledige AV-dissociatie: P-toppen en QRS-complexen hebben elk hun eigen regelmatige frequentie", c: true, why: "De voorkamers kloppen rond 88 en de kamers rond 36, zonder enige vaste relatie. P-toppen vallen op willekeurige plaatsen, soms midden in een T-golf of QRS. Dat is het beeld van een totaal AV-blok." },
+    { t: "Sinusbradycardie", c: false, why: "Dan zou elke P gevolgd worden door een QRS met vaste PR-tijd." },
+    { t: "Voorkamerfibrillatie met traag antwoord", c: false, why: "Hier zijn regelmatige P-toppen zichtbaar." },
+    { t: "Mobitz I", c: false, why: "Daar is er nog een herkenbaar terugkerend verband tussen P en QRS." }
+  ],
+  lezing: {
+    frequentie: "Voorkamers 88/min, kamers 36/min",
+    ritme: "Twee onafhankelijke, elk regelmatige ritmes",
+    as: "Vaak afwijkend bij een ventriculair escaperitme",
+    intervallen: "Wisselende PR-afstanden; breed escape-QRS",
+    morfologie: "Breed escapecomplex wijst op een laag gelegen escapecentrum",
+    stt: "Secundaire afwijkingen"
+  },
+  diagnose: "Totaal (derdegraads) AV-blok met ventriculair escaperitme.",
+  beleid: "Dit is een urgentie: monitoring, atropine proberen, transcutane pacing klaarzetten en cardiologie onmiddellijk verwittigen voor tijdelijke en nadien definitieve pacing. Zoek omkeerbare oorzaken: medicatie, hyperkaliëmie, inferieur infarct, Lyme-carditis, endocarditis met abces."
+},
+{
+  id: "ecg-025", cat: "Geleiding", niveau: 1, type: "12",
+  context: "Man van 63, preoperatief ECG.",
+  spec: { rate: 76, wideQRS: true, qrsWidth: 145, leads: RBBB },
+  vraag: "Welk geleidingspatroon is dit?",
+  opties: [
+    { t: "Rechterbundeltakblok", c: true, why: "Breed QRS met een rSR'-patroon (M-vorm) in V1 en een brede, trage S-golf in I en V6. De T-negativiteit rechts precordiaal is hier secundair en hoort erbij." },
+    { t: "Linkerbundeltakblok", c: false, why: "Dan zie je een brede genotchte R in I en V6, en een diep QS-complex in V1–V3." },
+    { t: "Ventriculaire extrasystolen", c: false, why: "Elk complex wordt voorafgegaan door een P-top en het patroon is constant." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar zijn de T-toppen hoog en spits en zijn de P-toppen afgevlakt." }
+  ],
+  lezing: {
+    frequentie: "76/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "QRS ongeveer 145 ms",
+    morfologie: "rSR' in V1, brede trage S in I en V6",
+    stt: "Secundaire T-negativiteit in V1–V3, passend bij het blok"
+  },
+  diagnose: "Compleet rechterbundeltakblok.",
+  beleid: "Op zich vaak onschuldig, ook bij gezonde mensen. Belangrijk om te onthouden: bij rechterbundeltakblok blijft de beoordeling van ischemie in de meeste afleidingen gewoon mogelijk — anders dan bij linkerbundeltakblok. Nieuw ontstaan rechterbundeltakblok met klachten vraagt wel aandacht, onder meer voor longembool en ischemie."
+},
+{
+  id: "ecg-026", cat: "Geleiding", niveau: 2, type: "12",
+  context: "Vrouw van 70 met hypertensie, ECG op de raadpleging.",
+  spec: { rate: 74, wideQRS: true, qrsWidth: 158, leads: LBBB },
+  vraag: "Wat is de bevinding en waarom is ze klinisch belangrijk?",
+  opties: [
+    { t: "Linkerbundeltakblok; het maakt de beoordeling van ischemie op het ECG veel moeilijker", c: true, why: "Breed QRS met brede genotchte R in I, V5 en V6 en diepe QS-complexen in V1–V3, met discordante ST-T. De secundaire repolarisatiestoornissen maskeren ischemie; gebruik daarvoor de Sgarbossa-criteria." },
+    { t: "Rechterbundeltakblok", c: false, why: "Dan verwacht je rSR' in V1 en een brede S in I en V6." },
+    { t: "Anterieure STEMI", c: false, why: "De ST-afwijkingen zijn hier discordant en passen bij het blok; zonder Sgarbossa-criteria mag je dat niet als infarct lezen." },
+    { t: "Pacemakerritme", c: false, why: "Er zijn geen pacemakerspikes zichtbaar." }
+  ],
+  lezing: {
+    frequentie: "74/min",
+    ritme: "Sinusritme",
+    as: "Vaak links",
+    intervallen: "QRS ongeveer 158 ms",
+    morfologie: "Brede genotchte R in I, V5 en V6; QS in V1–V3",
+    stt: "Discordante ST-T: elevatie waar het QRS negatief is, depressie waar het positief is"
+  },
+  diagnose: "Compleet linkerbundeltakblok.",
+  beleid: "Nieuw linkerbundeltakblok bij ischemische klachten wordt behandeld als een mogelijk infarct. Gebruik de Sgarbossa-criteria: concordante ST-elevatie van minstens 1 mm, concordante ST-depressie in V1–V3, of uitgesproken discordante elevatie in verhouding tot het QRS. Bij een nieuw linkerbundeltakblok hoort verder een echocardiografie en evaluatie van de linkerventrikelfunctie."
+},
+{
+  id: "ecg-027", cat: "Geleiding", niveau: 2, type: "12",
+  context: "Man van 66 met hypertensie; ECG bij een controle.",
+  spec: { rate: 70, leads: LAFB },
+  vraag: "Het QRS is smal maar de as is sterk naar links verschoven. Wat is dit?",
+  opties: [
+    { t: "Linker anterieur hemiblok", c: true, why: "Linkerasdeviatie met qR in I en aVL en rS in II, III en aVF, bij een normaal of licht verbreed QRS. Het is een blok van de voorste fascikel van de linkerbundel." },
+    { t: "Inferieur infarct", c: false, why: "Daar verwacht je pathologische Q-golven in II, III en aVF, niet kleine r-golven met diepe S." },
+    { t: "Linkerventrikelhypertrofie", c: false, why: "Die geeft hoge voltages; asdeviatie alleen volstaat niet." },
+    { t: "Linkerbundeltakblok", c: false, why: "Dan zou het QRS boven 120 ms liggen met een genotchte R in I en V6." }
+  ],
+  lezing: {
+    frequentie: "70/min",
+    ritme: "Sinusritme",
+    as: "Uitgesproken links",
+    intervallen: "QRS smal tot licht verbreed",
+    morfologie: "qR in I en aVL, rS in II, III en aVF",
+    stt: "Geen primaire afwijkingen"
+  },
+  diagnose: "Linker anterieur hemiblok (linker voorste fasciculair blok).",
+  beleid: "Op zich geen behandeling. Belangrijk is de combinatie: samen met rechterbundeltakblok spreek je van bifasciculair blok, en dan is de geleidingsreserve beperkt. Vermeld het in het verslag, want het verandert de interpretatie van de as en kan Q-golven nabootsen of maskeren."
+},
+{
+  id: "ecg-028", cat: "Geleiding", niveau: 3, type: "12",
+  context: "Man van 78 met duizeligheid bij het rechtstaan; geen syncope.",
+  spec: {
+    rate: 72, wideQRS: true, qrsWidth: 145, pr: 220, av: "1st",
+    leads: {
+      V1: { shape: "rsr", r: 4, s: -3, t: -1.4 }, V2: { shape: "rsr", r: 4, s: -4, t: -1.2 },
+      I: { shape: "slurredS", r: 9, s: -2 }, aVL: { shape: "slurredS", r: 10, s: -2 },
+      II: { shape: "slurredS", r: 2, s: -9 }, III: { shape: "slurredS", r: 1.5, s: -10 }, aVF: { shape: "slurredS", r: 2, s: -9 },
+      V6: { shape: "slurredS", r: 9, s: -3 }
+    }
+  },
+  vraag: "Welke combinatie zie je?",
+  opties: [
+    { t: "Bifasciculair blok: rechterbundeltakblok met linker anterieur hemiblok, hier met verlengde PR-tijd", c: true, why: "Twee van de drie geleidingsbanen zijn aangetast, en de verlengde PR-tijd wijst op vertraging in de derde — soms 'trifasciculair' genoemd. De geleidingsreserve is beperkt." },
+    { t: "Alleen rechterbundeltakblok", c: false, why: "De uitgesproken linkerasdeviatie met rS inferieur hoort daar niet bij." },
+    { t: "Linkerbundeltakblok", c: false, why: "Dan ontbreekt het rSR'-patroon in V1." },
+    { t: "Pacemakerritme", c: false, why: "Geen spikes zichtbaar." }
+  ],
+  lezing: {
+    frequentie: "72/min",
+    ritme: "Sinusritme",
+    as: "Uitgesproken links",
+    intervallen: "PR ongeveer 220 ms, QRS 145 ms",
+    morfologie: "rSR' in V1 met rS in II, III en aVF",
+    stt: "Secundaire repolarisatiestoornissen"
+  },
+  diagnose: "Bifasciculair blok met eerstegraads AV-blok.",
+  beleid: "Zonder klachten volstaat opvolging; de jaarlijkse kans op progressie naar een totaal blok is beperkt. Met syncope of bijna-syncope verandert dat: dan is opname met monitoring en cardiologisch advies over pacing aangewezen. Herzie altijd AV-nodale medicatie."
+},
+{
+  id: "ecg-029", cat: "Geleiding", niveau: 2, type: "12",
+  context: "Man van 23 met aanvallen van plotse hartkloppingen sinds zijn tienerjaren. Nu klachtenvrij.",
+  spec: { rate: 72, pr: 95, qrsWidth: 125, wideQRS: false, leads: { II: { delta: 1.6 }, III: { delta: 1.2 }, aVF: { delta: 1.4 }, V3: { delta: 2.0 }, V4: { delta: 2.2, t: -1.5 }, V5: { delta: 1.8, t: -1.2 }, I: { delta: 1.2 } } },
+  vraag: "Korte PR-tijd met een trage opstijging van het QRS. Wat is dit?",
+  opties: [
+    { t: "Pre-excitatie (WPW-patroon)", c: true, why: "Een accessoire bundel activeert een deel van de kamer vroeger, wat een korte PR-tijd en een deltagolf geeft, met secundaire repolarisatiestoornissen. Samen met aanvallen van tachycardie spreek je van het WPW-syndroom." },
+    { t: "Linkerbundeltakblok", c: false, why: "Daar is de PR-tijd normaal en ontbreekt de deltagolf." },
+    { t: "Ventriculaire extrasystolen", c: false, why: "Elk complex heeft een voorafgaande P-top met korte PR." },
+    { t: "Vroege repolarisatie", c: false, why: "Die geeft J-punt-elevatie zonder korte PR of deltagolf." }
+  ],
+  lezing: {
+    frequentie: "72/min",
+    ritme: "Sinusritme",
+    as: "Afhankelijk van de ligging van de bundel",
+    intervallen: "PR korter dan 120 ms, QRS verbreed door de deltagolf",
+    morfologie: "Trage initiële opstijging van het QRS",
+    stt: "Secundaire ST-T-afwijkingen"
+  },
+  diagnose: "WPW-patroon; met de aanvallen erbij: WPW-syndroom.",
+  beleid: "Verwijs naar cardiologie voor risicostratificatie en eventuele ablatie. Cruciaal om te weten: bij voorkamerfibrillatie met pre-excitatie zijn AV-nodale blokkers — adenosine, verapamil, diltiazem, digoxine en bètablokkers — gevaarlijk, omdat ze de geleiding over de accessoire bundel bevoordelen. Dan is elektrische cardioversie de veilige keuze."
+},
+{
+  id: "ecg-030", cat: "Geleiding", niveau: 2, type: "12",
+  context: "Vrouw van 83 met een pacemaker sinds twee jaar, komt voor controle.",
+  spec: { rate: 70, rhythm: "paced" },
+  vraag: "Hoe beoordeel je dit pacemakerritme?",
+  opties: [
+    { t: "Kamergestimuleerd ritme met normale capture: elke spike wordt gevolgd door een breed QRS", c: true, why: "Je beoordeelt twee dingen: sensing (reageert de pacemaker gepast op eigen slagen?) en capture (volgt er een QRS op elke spike?). Hier volgt op elke spike een breed complex met discordante T — dat is normaal." },
+    { t: "Verlies van capture", c: false, why: "Dan zie je spikes zonder daaropvolgend QRS." },
+    { t: "Linkerbundeltakblok", c: false, why: "Het beeld lijkt erop, maar de pacemakerspikes verraden de oorsprong." },
+    { t: "Ventrikeltachycardie", c: false, why: "De frequentie is 70 en er gaan spikes aan de complexen vooraf." }
+  ],
+  lezing: {
+    frequentie: "70/min, de ingestelde basisfrequentie",
+    ritme: "Kamergestimuleerd",
+    as: "Vaak links bij rechterventrikelpacing",
+    intervallen: "Breed QRS met linkerbundeltakblokachtig beeld",
+    morfologie: "Pacemakerspike vóór elk QRS",
+    stt: "Discordante ST-T, verwacht bij pacing"
+  },
+  diagnose: "Normaal functionerend kamergestimuleerd pacemakerritme.",
+  beleid: "Bij verdenking op ischemie gelden bij pacing dezelfde beperkingen als bij linkerbundeltakblok: gebruik de gemodificeerde Sgarbossa-criteria. Let bij controle op onderdetectie, overdetectie en verlies van capture, en vergelijk altijd met een eerder ECG en met de instellingen uit het pacemakerrapport."
+}
+
+]);
+})();
+
+</script>
+<script>
+/* ECG-bibliotheek, reeks 2: ischemie, hypertrofie, elektrolyten, varia en telemetrie. */
+window.VBN_ECG = (window.VBN_ECG || []).concat([
+
+/* ===================== ISCHEMIE ===================== */
+{
+  id: "ecg-031", cat: "Ischemie", niveau: 1, type: "12",
+  context: "Man van 61 met drukkende pijn op de borst sinds 90 minuten, zweterig.",
+  spec: { rate: 58, leads: { II: { st: 3.5, t: 4.5, q: -2 }, III: { st: 4.5, t: 4, q: -2.5 }, aVF: { st: 4, t: 4, q: -2 }, I: { st: -1.5, t: 0.8 }, aVL: { st: -2, t: -1.2 } } },
+  vraag: "Welke diagnose en welke afleidingen vraag je extra bij?",
+  opties: [
+    { t: "Inferieure STEMI; registreer V3R–V4R en V7–V9", c: true, why: "ST-elevatie in II, III en aVF met reciproke depressie in I en aVL. Rechtszijdige afleidingen sporen een rechterventrikelinfarct op (belangrijk vóór je nitraten geeft) en posterieure afleidingen een gelijktijdig posterieur infarct." },
+    { t: "Pericarditis; ontstekingsremmers starten", c: false, why: "Reciproke depressie in I en aVL pleit sterk tegen pericarditis, die diffuse elevatie zonder reciprociteit geeft." },
+    { t: "Vroege repolarisatie; geruststellen", c: false, why: "Niet bij deze kliniek, met Q-golven en reciproke depressie." },
+    { t: "Hyperkaliëmie", c: false, why: "Geen brede QRS-complexen of afgevlakte P-toppen." }
+  ],
+  lezing: {
+    frequentie: "58/min",
+    ritme: "Sinusbradycardie, vaak vagaal of door ischemie van de sinusknoop",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Beginnende Q-golven inferieur",
+    stt: "ST-elevatie in II, III en aVF met III > II; reciproke depressie in I en aVL"
+  },
+  diagnose: "Inferieure ST-elevatiemyocardinfarct, waarschijnlijk rechter coronairarterie.",
+  beleid: "Reperfusie zo snel mogelijk: primaire PCI als die binnen 120 minuten haalbaar is. Aspirine en antistolling volgens protocol. Wees voorzichtig met nitraten tot je een rechterventrikelinfarct hebt uitgesloten — bij hypotensie met gestuwde halsvenen en zuivere longen vullen in plaats van nitraten."
+},
+{
+  id: "ecg-032", cat: "Ischemie", niveau: 1, type: "12",
+  context: "Vrouw van 67 met hevige retrosternale pijn sinds een uur.",
+  spec: { rate: 96, leads: { V1: { st: 2.5 }, V2: { st: 5, t: 6, r: 1 }, V3: { st: 5.5, t: 6, r: 1.5, q: -1 }, V4: { st: 4, t: 5, r: 4, q: -1.5 }, V5: { st: 2, t: 4 }, I: { st: 1.2 }, aVL: { st: 1.5 }, III: { st: -1.5 }, aVF: { st: -1.2 } } },
+  vraag: "Welk gebied en welk vat?",
+  opties: [
+    { t: "Anterieur, meest waarschijnlijk de ramus interventricularis anterior (LAD)", c: true, why: "ST-elevatie in V1–V4 met verlies van R-golf en reciproke depressie inferieur. Uitbreiding naar I en aVL wijst op een anterolaterale uitbreiding, dus een proximale LAD." },
+    { t: "Inferieur, rechter coronairarterie", c: false, why: "Daar ligt de elevatie in II, III en aVF." },
+    { t: "Posterieur, ramus circumflexus", c: false, why: "Dat geeft juist ST-depressie met hoge R in V1–V3." },
+    { t: "Geen infarct, alleen linkerventrikelhypertrofie", c: false, why: "De elevatie is te uitgesproken en gaat samen met R-verlies en reciproke depressie." }
+  ],
+  lezing: {
+    frequentie: "96/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Verlies van R-progressie in V2–V4, beginnende Q-golven",
+    stt: "Uitgesproken ST-elevatie V1–V4 en in I en aVL, reciproke depressie in III en aVF"
+  },
+  diagnose: "Anterieure (anterolaterale) STEMI.",
+  beleid: "Onmiddellijke reperfusie. Let op complicaties: pompfalen en cardiogene shock bij een groot voorwandinfarct, ritmestoornissen, en later een aneurysma of trombus in de linkerventrikel. Een grote voorwand vraagt vroege echocardiografie."
+},
+{
+  id: "ecg-033", cat: "Ischemie", niveau: 2, type: "12",
+  context: "Man van 59 met drukkende pijn en zweten, één uur bezig.",
+  spec: { rate: 84, leads: { I: { st: 3, t: 4 }, aVL: { st: 3.5, t: 3.5, q: -1.5 }, V5: { st: 3, t: 4.5 }, V6: { st: 2.5, t: 4 }, III: { st: -2.5, t: -1.5 }, aVF: { st: -2, t: -1 }, II: { st: -1.5 } } },
+  vraag: "Waar zit het infarct?",
+  opties: [
+    { t: "Lateraal (I, aVL, V5 en V6) met reciproke depressie inferieur", c: true, why: "De combinatie I en aVL met V5 en V6 is het laterale gebied, meestal de ramus circumflexus of een diagonale tak. De spiegelbeeldige depressie inferieur bevestigt dat de elevatie echt is." },
+    { t: "Anteroseptaal", c: false, why: "Dan ligt de elevatie in V1–V2." },
+    { t: "Inferieur", c: false, why: "Daar is hier net reciproke depressie." },
+    { t: "Pericarditis", c: false, why: "De reciproke depressie en het regionale patroon passen daar niet bij." }
+  ],
+  lezing: {
+    frequentie: "84/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Beginnende Q in aVL",
+    stt: "ST-elevatie in I, aVL, V5 en V6; reciproke depressie in II, III en aVF"
+  },
+  diagnose: "Laterale STEMI.",
+  beleid: "Reperfusie zoals bij elke STEMI. Laterale infarcten worden vaker gemist omdat de elevatie bescheiden kan zijn: kijk altijd bewust naar I en aVL, en beschouw reciproke depressie inferieur als een alarmsignaal."
+},
+{
+  id: "ecg-034", cat: "Ischemie", niveau: 3, type: "12",
+  context: "Vrouw van 64 met pijn tussen de schouderbladen en misselijkheid sinds twee uur.",
+  spec: { rate: 78, leads: { V1: { r: 8, s: -2, st: -2.5, t: 3.5 }, V2: { r: 10, s: -3, st: -3, t: 4 }, V3: { r: 10, s: -4, st: -2.5, t: 3.5 }, V4: { r: 12, st: -1 }, II: { st: 0.8 }, III: { st: 1 }, aVF: { st: 0.9 } } },
+  vraag: "Horizontale ST-depressie in V1–V3 met hoge R-golven en positieve T. Wat is dit?",
+  opties: [
+    { t: "Posterieur infarct: dit is het spiegelbeeld; registreer V7–V9", c: true, why: "Een posterieur infarct toont zich op het gewone ECG als het omgekeerde: ST-depressie in plaats van elevatie, hoge R in plaats van Q, en een positieve T in plaats van een negatieve. Afleidingen V7–V9 maken de elevatie zichtbaar." },
+    { t: "Subendocardiale ischemie door vraagtekort", c: false, why: "Dan verwacht je eerder diffuse depressie, niet strikt in V1–V3 met dominante R." },
+    { t: "Rechterventrikelhypertrofie", c: false, why: "Die geeft rechterasdeviatie en T-negativiteit, geen acuut beeld met pijn." },
+    { t: "Normaal ECG", c: false, why: "Het patroon is duidelijk afwijkend en past bij een acute situatie." }
+  ],
+  lezing: {
+    frequentie: "78/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Dominante R-golven in V1–V3, R/S-verhouding boven 1 in V2",
+    stt: "Horizontale ST-depressie V1–V3 met rechtopstaande T; lichte elevatie inferieur"
+  },
+  diagnose: "Posterieur infarct, vaak samen met inferieur of lateraal, meestal ramus circumflexus.",
+  beleid: "Behandel dit als een STEMI-equivalent: het is een indicatie voor dringende reperfusie, ook al zie je geen elevatie in de standaardafleidingen. Registreer V7–V9 om het te bevestigen — maar laat die registratie de reperfusie niet vertragen."
+},
+{
+  id: "ecg-035", cat: "Ischemie", niveau: 3, type: "12",
+  context: "Man van 73 met pijn op de borst, bleek en klam. Bloeddruk 98/60.",
+  spec: { rate: 104, leads: { aVR: { st: 2.5, r: 2, s: -4 }, V1: { st: 1.2 }, I: { st: -2 }, II: { st: -2.5 }, aVF: { st: -2.2 }, V4: { st: -3, t: -1 }, V5: { st: -3.5, t: -1.5 }, V6: { st: -3, t: -1.2 }, V3: { st: -2.5 } } },
+  vraag: "Diffuse ST-depressie met ST-elevatie in aVR. Wat betekent dit?",
+  opties: [
+    { t: "Uitgebreide subendocardiale ischemie, verdacht voor hoofdstam- of driewegslijden", c: true, why: "ST-depressie in zeven of meer afleidingen met elevatie in aVR (en vaak V1) wijst op globale subendocardiale ischemie. Dat kan een kritische stenose van de linker hoofdstam of ernstig driewegslijden zijn, maar ook ernstige vraagischemie bij anemie, sepsis of tachyaritmie." },
+    { t: "Anterieure STEMI", c: false, why: "Er is geen regionale elevatie behalve in aVR." },
+    { t: "Pericarditis", c: false, why: "Daar zie je diffuse elevatie met PR-depressie, en depressie in aVR — net omgekeerd." },
+    { t: "Normaalvariant", c: false, why: "Niet bij deze kliniek en dit patroon." }
+  ],
+  lezing: {
+    frequentie: "104/min",
+    ritme: "Sinustachycardie",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Geen Q-golven",
+    stt: "Diffuse ST-depressie met maximum lateraal; ST-elevatie in aVR"
+  },
+  diagnose: "Globale subendocardiale ischemie, verdacht voor hoofdstam- of driewegslijden.",
+  beleid: "Hoogrisicosituatie: opname met monitoring, antitrombotische behandeling volgens protocol en dringend overleg met cardiologie over invasieve evaluatie. Zoek tegelijk naar vraagfactoren: anemie, hypoxemie, sepsis, tachyaritmie, hypotensie — en corrigeer ze."
+},
+{
+  id: "ecg-036", cat: "Ischemie", niveau: 3, type: "12",
+  context: "Man van 55, nu klachtenvrij, maar gisteren twee uur drukkende pijn op de borst. Troponine licht verhoogd.",
+  spec: { rate: 72, leads: { V2: { t: -6, st: 0.5 }, V3: { t: -7, st: 0.5 }, V4: { t: -5 }, V5: { t: -2.5 }, V1: { t: -1.5 } } },
+  vraag: "Diep negatieve, symmetrische T-toppen in V2–V4 bij een nu klachtenvrije patiënt. Wat betekent dit?",
+  opties: [
+    { t: "Wellens-patroon: kritieke stenose van de proximale LAD, met hoog risico op een groot voorwandinfarct", c: true, why: "Dit patroon treedt op in de pijnvrije fase na een episode van ischemie. Het ECG ziet er bedrieglijk rustig uit, maar het onderliggende vat is kritisch vernauwd. Een inspanningsproef is hier gevaarlijk." },
+    { t: "Doorgemaakt klein infarct zonder verdere betekenis", c: false, why: "Dat onderschat het risico; het patroon voorspelt juist een dreigend groot infarct." },
+    { t: "Normale juveniele T-inversie", c: false, why: "Die zie je bij jonge mensen in V1–V3 en gaat niet samen met pijn en troponinestijging." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar zijn de T-toppen hoog en spits, niet diep negatief." }
+  ],
+  lezing: {
+    frequentie: "72/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Bewaarde R-progressie, geen Q-golven",
+    stt: "Diep symmetrisch negatieve T in V2–V4, met minimale ST-elevatie aan het begin"
+  },
+  diagnose: "Wellens-patroon bij kritieke proximale LAD-stenose.",
+  beleid: "Opname met monitoring en vroege invasieve evaluatie, ook als de patiënt klachtenvrij is en het troponine maar licht verhoogd. Geen inspanningsproef. Herken het patroon: pijnvrije fase, bewaarde R-golven, weinig troponine — en toch hoogrisico."
+},
+{
+  id: "ecg-037", cat: "Ischemie", niveau: 3, type: "12",
+  context: "Man van 48 met hevige pijn op de borst sinds 40 minuten.",
+  spec: { rate: 92, leads: { V1: { st: -2, t: 6 }, V2: { st: -2.5, t: 8 }, V3: { st: -2.5, t: 8.5 }, V4: { st: -2, t: 7 }, V5: { st: -1.5, t: 5 }, aVR: { st: 1.5 } } },
+  vraag: "Opgaande ST-depressie in V1–V5 met zeer hoge, symmetrische T-toppen. Wat is dit?",
+  opties: [
+    { t: "De Winter-patroon: een STEMI-equivalent bij occlusie van de proximale LAD", c: true, why: "Opgaande ST-depressie aan het J-punt die overgaat in hoge, brede, symmetrische T-toppen precordiaal, vaak met lichte elevatie in aVR. Het gedraagt zich als een acute occlusie en vraagt dezelfde dringende reperfusie — ook al is er geen klassieke ST-elevatie." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar zijn de T-toppen smal en spits met een korte basis, meestal met afgevlakte P-toppen en een breder QRS." },
+    { t: "Subendocardiale ischemie zonder urgentie", c: false, why: "Dit patroon is net een acute occlusie-equivalent." },
+    { t: "Vroege repolarisatie", c: false, why: "Daar is er J-punt-elevatie, geen depressie, en de klinische context verschilt." }
+  ],
+  lezing: {
+    frequentie: "92/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Bewaarde R-golven",
+    stt: "Opgaande ST-depressie V1–V5 met hoge symmetrische T; lichte elevatie in aVR"
+  },
+  diagnose: "De Winter-patroon, equivalent van een anterieure STEMI.",
+  beleid: "Onmiddellijk katheterisatielab verwittigen, net als bij een gewone STEMI. Dit is een van de patronen die je moet kennen omdat ze geen ST-elevatie tonen: samen met posterieur infarct, nieuw linkerbundeltakblok en het Wellens-patroon horen ze bij de 'STEMI-equivalenten'."
+},
+{
+  id: "ecg-038", cat: "Ischemie", niveau: 1, type: "12",
+  context: "Man van 70, ECG vóór een heupoperatie. Geen klachten; vijf jaar geleden een infarct.",
+  spec: { rate: 68, leads: { V1: { r: 0.5, q: -3, s: -6 }, V2: { r: 1, q: -4, s: -7 }, V3: { r: 2, q: -4 }, V4: { r: 6, q: -3 }, I: { q: -1.5 }, aVL: { q: -1.5 } } },
+  vraag: "Wat tonen de Q-golven in V1–V3?",
+  opties: [
+    { t: "Een doorgemaakt anteroseptaal infarct", c: true, why: "Pathologische Q-golven met verlies van R-progressie, zonder ST-afwijkingen en zonder klachten, wijzen op littekenweefsel van een oud infarct." },
+    { t: "Een acuut infarct", c: false, why: "Daarvoor ontbreken ST-elevatie, klachten en dynamiek." },
+    { t: "Linkerbundeltakblok", c: false, why: "Het QRS is smal." },
+    { t: "Normale septale q-golven", c: false, why: "Die zijn klein en smal en komen voor in I, aVL, V5 en V6 — niet als diepe Q met R-verlies in V1–V3." }
+  ],
+  lezing: {
+    frequentie: "68/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Pathologische Q-golven V1–V3 met slechte R-progressie",
+    stt: "Geen acute ST-afwijkingen"
+  },
+  diagnose: "Oud anteroseptaal infarct.",
+  beleid: "Geen acute actie, maar wel relevant: documenteer het als uitgangs-ECG, zodat een latere vergelijking mogelijk is. Beoordeel de linkerventrikelfunctie en optimaliseer de secundaire preventie. Bij een preoperatieve evaluatie telt vooral de functionele capaciteit en de stabiliteit van de klachten."
+},
+{
+  id: "ecg-039", cat: "Ischemie", niveau: 2, type: "12",
+  context: "Vrouw van 66 met drukkend gevoel op de borst bij inspanning, nu in rust aanwezig. Troponine stijgend.",
+  spec: { rate: 88, leads: { V4: { st: -2.5, t: -1 }, V5: { st: -3, t: -1.5 }, V6: { st: -2.5, t: -1.2 }, II: { st: -1.5 }, aVF: { st: -1.2 }, I: { st: -1.5 } } },
+  vraag: "Horizontale ST-depressie lateraal met stijgend troponine. Wat is de diagnose en het beleid?",
+  opties: [
+    { t: "Niet-ST-elevatie-acuut coronair syndroom; risicostratificatie en invasieve evaluatie met een timing volgens het risico", c: true, why: "ST-depressie met stijgend troponine en klachten in rust is een hoogrisico-ACS zonder ST-elevatie. De timing van de coronarografie hangt af van het risico: onmiddellijk bij instabiliteit, binnen 24 uur bij hoog risico." },
+    { t: "STEMI; onmiddellijk trombolyse", c: false, why: "Er is geen ST-elevatie, en trombolyse is bij een niet-ST-elevatie-ACS niet aangewezen en zelfs schadelijk." },
+    { t: "Stabiele angor; ambulante inspanningsproef plannen", c: false, why: "Klachten in rust met stijgend troponine zijn per definitie niet stabiel." },
+    { t: "Pericarditis", c: false, why: "Die geeft elevatie, geen horizontale depressie, en meestal pleuritische pijn." }
+  ],
+  lezing: {
+    frequentie: "88/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Geen Q-golven",
+    stt: "Horizontale ST-depressie van 2–3 mm lateraal en inferieur, met lichte T-negativiteit"
+  },
+  diagnose: "Niet-ST-elevatie-acuut coronair syndroom met hoog risico.",
+  beleid: "Opname met monitoring, antitrombotische behandeling volgens protocol, seriële ECG's en troponines, en invasieve evaluatie met een timing op geleide van het risico. Herhaal het ECG bij elke nieuwe pijnepisode: dynamiek is diagnostisch."
+},
+{
+  id: "ecg-040", cat: "Ischemie", niveau: 2, type: "12",
+  context: "Man van 64 met inferieure STEMI; de bloeddruk zakt naar 84/52 nadat de ziekenwagen nitraten gaf.",
+  spec: { rate: 54, leads: { II: { st: 3, t: 4, q: -2 }, III: { st: 4.5, t: 4, q: -2.5 }, aVF: { st: 3.5, t: 3.5, q: -2 }, I: { st: -2 }, aVL: { st: -2.5, t: -1.2 }, V1: { st: 1.5 } } },
+  vraag: "ST-elevatie in III groter dan in II, met lichte elevatie in V1 en hypotensie na nitraten. Waaraan denk je?",
+  opties: [
+    { t: "Rechterventrikelinfarct: vullen en geen nitraten meer", c: true, why: "Elevatie in III groter dan in II met reciproke depressie in I en aVL wijst op de rechter coronairarterie; elevatie in V1 en hypotensie na nitraten passen bij rechterventrikelbetrokkenheid. Het hartdebiet is dan preloadafhankelijk." },
+    { t: "Cardiogene shock door linkerventrikelfalen; furosemide geven", c: false, why: "Diuretica zijn hier juist gevaarlijk: ze verlagen de preload die de rechterventrikel nodig heeft." },
+    { t: "Allergische reactie op nitraten", c: false, why: "Het mechanisme is hemodynamisch, niet allergisch." },
+    { t: "Vagale reactie; alleen afwachten", c: false, why: "Afwachten bij een hypotensieve infarctpatiënt is onverantwoord." }
+  ],
+  lezing: {
+    frequentie: "54/min",
+    ritme: "Sinusbradycardie",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Q-golven inferieur",
+    stt: "Elevatie II, III en aVF met III > II; reciproke depressie I en aVL; lichte elevatie V1"
+  },
+  diagnose: "Inferieure STEMI met rechterventrikelinfarct.",
+  beleid: "Registreer V3R–V4R ter bevestiging. Stop nitraten, vermijd diuretica en bètablokkers, vul voorzichtig in stappen van 250–500 mL met herevaluatie, en zorg voor snelle reperfusie. Bij onvoldoende respons: inotropie of vasopressie en overleg met intensieve zorg."
+},
+
+/* ===================== HYPERTROFIE EN BELASTING ===================== */
+{
+  id: "ecg-041", cat: "Hypertrofie en belasting", niveau: 1, type: "12",
+  context: "Man van 62 met slecht geregelde hypertensie, geen klachten.",
+  spec: { rate: 70, leads: { V5: { r: 28, t: -3, st: -1.5 }, V6: { r: 24, t: -2.5, st: -1.2 }, V1: { s: -18 }, V2: { s: -20 }, I: { r: 12, t: -1.5 }, aVL: { r: 13, t: -1.5, st: -1 } } },
+  vraag: "Hoge voltages met ST-depressie en T-negativiteit lateraal. Wat is dit?",
+  opties: [
+    { t: "Linkerventrikelhypertrofie met repolarisatiestoornis (strainpatroon)", c: true, why: "Voltagecriteria (bijvoorbeeld S in V1 plus R in V5 of V6 boven 35 mm) met asymmetrische T-negativiteit en schuin aflopende ST-depressie in de laterale afleidingen. Het strainpatroon is secundair aan de hypertrofie." },
+    { t: "Laterale ischemie", c: false, why: "Kan er sterk op lijken; onderscheidend zijn de hoge voltages, de asymmetrische T met trage daling en snelle opstijging, en het ontbreken van dynamiek." },
+    { t: "Linkerbundeltakblok", c: false, why: "Het QRS is smal." },
+    { t: "Hypertrofische cardiomyopathie met zekerheid", c: false, why: "Het ECG kan gelijkaardig zijn; onderscheiden doe je met echocardiografie en de klinische context." }
+  ],
+  lezing: {
+    frequentie: "70/min",
+    ritme: "Sinusritme",
+    as: "Normaal tot links",
+    intervallen: "Normaal, QRS smal",
+    morfologie: "Hoge R-golven lateraal, diepe S in V1–V2",
+    stt: "Schuin aflopende ST-depressie met asymmetrische T-negativiteit lateraal"
+  },
+  diagnose: "Linkerventrikelhypertrofie met strainpatroon.",
+  beleid: "Beoordeel bloeddrukcontrole en vraag een echocardiografie aan om hypertrofie, functie en oorzaak te objectiveren. Denk bij uitgesproken hypertrofie zonder hypertensie aan hypertrofische cardiomyopathie, aortastenose of amyloïdose — bij dat laatste past juist een laag voltage ondanks dikke wanden."
+},
+{
+  id: "ecg-042", cat: "Hypertrofie en belasting", niveau: 2, type: "12",
+  context: "Vrouw van 57 met toenemende kortademigheid en gekende pulmonale hypertensie.",
+  spec: { rate: 92, leads: { V1: { r: 9, s: -2, t: -2.5 }, V2: { r: 7, s: -4, t: -2 }, V3: { r: 5, s: -6, t: -1.5 }, I: { r: 3, s: -6 }, aVF: { r: 11 }, III: { r: 10 }, II: { r: 12, p: 2.6 } } },
+  vraag: "Dominante R in V1 met rechterasdeviatie en T-negativiteit rechts precordiaal. Wat is dit?",
+  opties: [
+    { t: "Rechterventrikelhypertrofie", c: true, why: "R groter dan S in V1, rechterasdeviatie en T-negativiteit in V1–V3 vormen samen het beeld van rechterventrikelbelasting, hier bij pulmonale hypertensie." },
+    { t: "Posterieur infarct", c: false, why: "Daar is de dominante R in V1 gecombineerd met ST-depressie en positieve T, bij een acuut klinisch beeld." },
+    { t: "Rechterbundeltakblok", c: false, why: "Dan is het QRS breed met een rSR'-patroon." },
+    { t: "Normaalvariant", c: false, why: "Deze combinatie is niet normaal bij een volwassene." }
+  ],
+  lezing: {
+    frequentie: "92/min",
+    ritme: "Sinusritme",
+    as: "Rechts",
+    intervallen: "Smal QRS",
+    morfologie: "R/S boven 1 in V1, diepe S in I en V5–V6, hoge P-toppen",
+    stt: "T-negativiteit V1–V3 als uiting van rechterventrikelbelasting"
+  },
+  diagnose: "Rechterventrikelhypertrofie met belastingspatroon.",
+  beleid: "Zoek de oorzaak: chronisch longlijden, pulmonale hypertensie, longembool, aangeboren hartafwijking, mitralisklepziekte, slaapapneu. Echocardiografie met schatting van de pulmonale druk is de volgende stap."
+},
+{
+  id: "ecg-043", cat: "Hypertrofie en belasting", niveau: 1, type: "12",
+  context: "Man van 68 met gekende COPD, op controle.",
+  spec: { rate: 88, leads: { II: { p: 2.8 }, III: { p: 2.4 }, aVF: { p: 2.6 }, V1: { p: 1.6, r: 3, s: -6 }, I: { p: 0.4, r: 4 } } },
+  vraag: "Hoge spitse P-toppen in II, III en aVF. Wat betekent dat?",
+  opties: [
+    { t: "P pulmonale: rechteratriale vergroting", c: true, why: "P-toppen hoger dan 2,5 mm in de inferieure afleidingen wijzen op rechteratriale belasting, klassiek bij chronisch longlijden of pulmonale hypertensie." },
+    { t: "P mitrale: linkeratriale vergroting", c: false, why: "Dat geeft juist brede, gekerfde P-toppen in II en een duidelijk negatief eindstuk in V1." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar worden de P-toppen juist kleiner tot ze verdwijnen." },
+    { t: "Normale variant bij tachycardie", c: false, why: "De hoogte is hier te uitgesproken." }
+  ],
+  lezing: {
+    frequentie: "88/min",
+    ritme: "Sinusritme",
+    as: "Vaak rechts bij longlijden",
+    intervallen: "Normaal",
+    morfologie: "Spitse P-toppen boven 2,5 mm inferieur; vaak ook lage voltages en verticale as",
+    stt: "Geen acute afwijkingen"
+  },
+  diagnose: "P pulmonale bij chronisch longlijden.",
+  beleid: "Geen specifieke behandeling van het ECG-beeld; behandel de onderliggende longziekte. Let bij COPD ook op lage voltages, verticale as, slechte R-progressie en de neiging tot atriale ritmestoornissen."
+},
+{
+  id: "ecg-044", cat: "Hypertrofie en belasting", niveau: 2, type: "12",
+  context: "Vrouw van 54 met kortademigheid; bij auscultatie een diastolische roffel.",
+  spec: { rate: 76, pWide: true, pBiphasic: true, leads: { II: { p: 1.6 }, V1: { p: 1.0 }, I: { p: 1.2 } } },
+  vraag: "Brede, gekerfde P-toppen in II en een diep negatief eindstuk van de P in V1. Wat is dit?",
+  opties: [
+    { t: "P mitrale: linkeratriale vergroting", c: true, why: "Een P-duur boven 120 ms met kerving in II en een negatief eindstuk in V1 van minstens één klein hokje breed en diep wijst op linkeratriale vergroting, klassiek bij mitralisklepziekte of chronische drukbelasting." },
+    { t: "P pulmonale", c: false, why: "Die is hoog en spits, niet breed en gekerfd." },
+    { t: "Voorkamerfibrillatie", c: false, why: "De P-toppen zijn juist duidelijk aanwezig." },
+    { t: "Eerstegraads AV-blok", c: false, why: "Dat gaat over de PR-tijd, niet over de vorm van de P." }
+  ],
+  lezing: {
+    frequentie: "76/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "P-duur verlengd, PR normaal",
+    morfologie: "Brede gekerfde P in II, bifasische P met breed negatief eindstuk in V1",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "P mitrale: linkeratriale vergroting.",
+  beleid: "Vraag een echocardiografie aan: zoek mitralisklepziekte, hypertensieve hartziekte of diastolische disfunctie. Een vergrote linkervoorkamer voorspelt bovendien voorkamerfibrillatie — hou daar rekening mee bij klachten van palpitaties."
+},
+{
+  id: "ecg-045", cat: "Hypertrofie en belasting", niveau: 2, type: "12",
+  context: "Vrouw van 44 met plotse kortademigheid en pijn bij diep ademen, drie dagen na een knieoperatie.",
+  spec: { rate: 116, leads: { I: { s: -3 }, III: { q: -2.5, t: -2 }, aVF: { t: -1 }, V1: { t: -2 }, V2: { t: -2.5 }, V3: { t: -2 }, V4: { t: -1.2 } } },
+  vraag: "Sinustachycardie met S in I, Q en negatieve T in III, en T-negativiteit in V1–V4. Waaraan denk je?",
+  opties: [
+    { t: "Longembool met rechterventrikelbelasting", c: true, why: "Het S1Q3T3-patroon is weinig gevoelig, maar T-negativiteit in V1–V4 samen met sinustachycardie bij een postoperatieve patiënt met pleuritische pijn maakt een longembool zeer verdacht. Het ECG dient vooral om alternatieven uit te sluiten." },
+    { t: "Inferieur infarct", c: false, why: "Dan verwacht je elevatie of Q-golven in II, III én aVF, niet geïsoleerd in III." },
+    { t: "Pericarditis", c: false, why: "Die geeft diffuse ST-elevatie met PR-depressie." },
+    { t: "Normaal ECG bij angst", c: false, why: "De rechtszijdige repolarisatiestoornissen passen daar niet bij." }
+  ],
+  lezing: {
+    frequentie: "116/min",
+    ritme: "Sinustachycardie — veruit de frequentste ECG-bevinding bij longembool",
+    as: "Vaak rechts of normaal",
+    intervallen: "Normaal",
+    morfologie: "S in I, Q in III; soms incompleet rechterbundeltakblok",
+    stt: "T-negativiteit V1–V4 als uiting van rechterventrikelbelasting"
+  },
+  diagnose: "Longembool met tekenen van rechterventrikelbelasting.",
+  beleid: "Bepaal de klinische waarschijnlijkheid, start bij hoge waarschijnlijkheid al antistolling en bevestig met CT-angiografie. Stratificeer daarna op hemodynamiek, rechterventrikelfunctie en biomarkers. Een normaal ECG sluit een longembool niet uit."
+},
+{
+  id: "ecg-046", cat: "Hypertrofie en belasting", niveau: 3, type: "12",
+  context: "Man van 59 met gemetastaseerde longkanker, nu kortademig en hypotensief. Gestuwde halsvenen.",
+  spec: { rate: 118, lowVoltage: true, alternans: true },
+  vraag: "Lage voltages met wisselende QRS-amplitude van slag tot slag. Wat is dit?",
+  opties: [
+    { t: "Elektrische alternans bij een grote pericardeffusie", c: true, why: "Het hart zwaait in de vochtmantel, waardoor de QRS-amplitude afwisselend groter en kleiner is. Samen met lage voltages, sinustachycardie, hypotensie en gestuwde halsvenen wijst dat op tamponnade." },
+    { t: "Artefact door bewegen", c: false, why: "Artefact is onregelmatig; hier wisselt de amplitude strikt om de slag." },
+    { t: "Bigeminie", c: false, why: "Daar zijn de afwijkende slagen vroeg en breed; hier zijn alle complexen op tijd en smal." },
+    { t: "Hypothyreoïdie", c: false, why: "Die kan lage voltages geven, maar niet deze alternans met dit acute beeld." }
+  ],
+  lezing: {
+    frequentie: "118/min",
+    ritme: "Sinustachycardie",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Lage voltages, alternerende QRS-amplitude",
+    stt: "Aspecifiek"
+  },
+  diagnose: "Pericardeffusie met tamponnade.",
+  beleid: "Dit is een urgentie: dringende echocardiografie, vullen om de preload te steunen, en pericardiocentese. Vermijd vasodilatatie en wees uiterst voorzichtig met intubatie en overdrukbeademing, die de veneuze terugvloed verder verminderen."
+},
+
+/* ===================== ELEKTROLYTEN EN MEDICATIE ===================== */
+{
+  id: "ecg-047", cat: "Elektrolyten en medicatie", niveau: 1, type: "12",
+  context: "Man van 66 met chronische nierinsufficiëntie, misselijk en zwak. Kalium 7,1 mmol/L.",
+  spec: { rate: 56, qrsWidth: 140, pr: 230, leads: { II: { p: 0.2, t: 6 }, I: { p: 0.1, t: 3 }, V2: { t: 9 }, V3: { t: 10 }, V4: { t: 8 }, V5: { t: 6 } } },
+  vraag: "Welke volgorde van behandelen hoort hierbij?",
+  opties: [
+    { t: "Eerst calcium intraveneus, dan insuline met glucose, dan verwijderen van kalium", c: true, why: "Bij ECG-veranderingen beschermt calcium het myocard binnen minuten zonder het kalium te verlagen. Insuline met glucose, eventueel met salbutamol, verschuift kalium naar de cel. Pas daarna komt verwijdering: diurese, kaliumbinder of dialyse." },
+    { t: "Eerst een kaliumbinder oraal", c: false, why: "Die werkt veel te traag voor een acute situatie met ECG-veranderingen." },
+    { t: "Eerst natriumbicarbonaat", c: false, why: "Hooguit aanvullend bij acidose; geen eerste stap." },
+    { t: "Alleen dialyse aanvragen en afwachten", c: false, why: "De medicamenteuze maatregelen overbruggen de tijd tot de dialyse." }
+  ],
+  lezing: {
+    frequentie: "56/min",
+    ritme: "Bradycardie, P-toppen afgevlakt tot afwezig",
+    as: "Normaal",
+    intervallen: "PR verlengd, QRS verbreed",
+    morfologie: "Progressie: hoge spitse T, dan afgevlakte P, dan breed QRS, uiteindelijk een sinusoïdaal beeld",
+    stt: "Hoge, smalle, spitse T-toppen precordiaal"
+  },
+  diagnose: "Ernstige hyperkaliëmie met ECG-veranderingen.",
+  beleid: "Behandel onmiddellijk en herhaal het kalium én het ECG; stop alle middelen die het kalium verhogen (RAAS-blokkers, kaliumsparende diuretica, NSAID's, trimethoprim, kaliumsupplementen). Let op: het ECG kan bij chronische hyperkaliëmie misleidend normaal blijven — behandel op het geheel, niet alleen op het beeld."
+},
+{
+  id: "ecg-048", cat: "Elektrolyten en medicatie", niveau: 2, type: "12",
+  context: "Vrouw van 72 met braken en diarree sinds vier dagen, onder een thiazide. Kalium 2,4 mmol/L.",
+  spec: { rate: 82, qt: 60, leads: { II: { t: 0.7, u: 1.8, st: -0.8 }, V3: { t: 0.8, u: 2.2, st: -1 }, V4: { t: 0.9, u: 2.0, st: -1 }, V5: { t: 1.0, u: 1.6 } } },
+  vraag: "Afgevlakte T-toppen met prominente golfjes erna en lichte ST-depressie. Wat zie je?",
+  opties: [
+    { t: "U-golven bij hypokaliëmie", c: true, why: "Hypokaliëmie geeft afvlakking van de T, prominente U-golven, lichte ST-depressie en een schijnbaar verlengd QT (eigenlijk een QU-interval). Het risico is ritmestoornis, tot torsade de pointes toe." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar zijn de T-toppen juist hoog en spits." },
+    { t: "Hypercalciëmie", c: false, why: "Die verkort het QT zonder U-golven." },
+    { t: "Pericarditis", c: false, why: "Die geeft ST-elevatie met PR-depressie." }
+  ],
+  lezing: {
+    frequentie: "82/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Schijnbaar verlengd QT door de samensmelting van T en U",
+    morfologie: "Prominente U-golven, vooral precordiaal",
+    stt: "Lichte ST-depressie met afgevlakte T"
+  },
+  diagnose: "Hypokaliëmie met U-golven.",
+  beleid: "Corrigeer kalium én magnesium — zonder magnesiumcorrectie lukt de kaliumcorrectie vaak niet. Monitor bij ernstige hypokaliëmie, herzie diuretica, en wees extra voorzichtig met QT-verlengende medicatie en met digoxine, waarvan de toxiciteit toeneemt bij hypokaliëmie."
+},
+{
+  id: "ecg-049", cat: "Elektrolyten en medicatie", niveau: 2, type: "12",
+  context: "Vrouw van 38 met een psychiatrische voorgeschiedenis, meerdere geneesmiddelen. Routinecontrole.",
+  spec: { rate: 64, qt: 180, leads: { II: { t: 2.2, tWide: true }, V3: { t: 3.0 }, V4: { t: 3.0 }, V5: { t: 2.4 } }, tWide: true },
+  vraag: "Het QT-interval is duidelijk verlengd. Waarom is dat belangrijk?",
+  opties: [
+    { t: "Risico op torsade de pointes; medicatie herzien en elektrolyten corrigeren", c: true, why: "Een verlengd QTc verhoogt het risico op polymorfe ventrikeltachycardie. Het risico stijgt sterk bij combinaties van QT-verlengende middelen en bij hypokaliëmie, hypomagnesiëmie, bradycardie en nierinsufficiëntie." },
+    { t: "Het is een onschuldige variant zonder gevolgen", c: false, why: "Een duidelijk verlengd QT is een reëel risico." },
+    { t: "Het wijst op ischemie", c: false, why: "Ischemie geeft vooral ST- en T-veranderingen, niet primair QT-verlenging." },
+    { t: "Het betekent hyperkaliëmie", c: false, why: "Die verkort het QT eerder en geeft spitse T-toppen." }
+  ],
+  lezing: {
+    frequentie: "64/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "QT duidelijk verlengd; bereken altijd het QTc en meet in de afleiding met het langste QT",
+    morfologie: "Brede T-toppen",
+    stt: "Geen ischemische afwijkingen"
+  },
+  diagnose: "Verlengd QT-interval, meest waarschijnlijk medicamenteus.",
+  beleid: "Overloop de volledige medicatielijst: antipsychotica, sommige antidepressiva, chinolonen en macroliden, azoolantimycotica, ondansetron, domperidon, methadon, sotalol en amiodarone. Corrigeer kalium en magnesium, vermijd combinaties, en denk bij een sterk verlengd QT zonder verklaring ook aan een aangeboren langQT-syndroom."
+},
+{
+  id: "ecg-050", cat: "Elektrolyten en medicatie", niveau: 2, type: "12",
+  context: "Man van 78 met voorkamerfibrillatie onder digoxine; nu misselijk en ziet alles 'geel'.",
+  spec: { rate: 58, rhythm: "af", leads: { V4: { st: -1.8, t: -0.8 }, V5: { st: -2.0, t: -1.0 }, V6: { st: -1.8, t: -0.8 }, II: { st: -1.2 } } },
+  vraag: "Voorkamerfibrillatie met trage respons en schuine ST-depressie. Wat is dit?",
+  opties: [
+    { t: "Digoxine-effect, met klinische verdenking op digoxine-intoxicatie", c: true, why: "Het klassieke 'scooped' of hangmatvormige ST-segment is een effect van digoxine en zegt niets over de spiegel. De combinatie met bradycardie, misselijkheid en geelzien doet wel aan intoxicatie denken." },
+    { t: "Laterale ischemie", c: false, why: "De vorm is hier typisch concaaf hangend, en de klinische context wijst richting medicatie." },
+    { t: "Hypokaliëmie", c: false, why: "Daar verwacht je U-golven; al verhoogt hypokaliëmie wel de digoxinetoxiciteit." },
+    { t: "Linkerventrikelhypertrofie", c: false, why: "Daarvoor ontbreken de voltagecriteria." }
+  ],
+  lezing: {
+    frequentie: "58/min",
+    ritme: "Voorkamerfibrillatie met trage kamerrespons",
+    as: "Normaal",
+    intervallen: "Verkort QT",
+    morfologie: "Geen hypertrofietekens",
+    stt: "Hangmatvormige ST-depressie lateraal"
+  },
+  diagnose: "Digoxine-effect met verdenking op intoxicatie.",
+  beleid: "Bepaal de digoxinespiegel, het kalium, het magnesium en de nierfunctie, en stop digoxine. Klassieke ritmestoornissen bij intoxicatie zijn voorkamertachycardie met blok, junctionele ritmes en bidirectionele ventrikeltachycardie. Bij ernstige toxiciteit met ritmestoornissen of hyperkaliëmie bestaat er een specifiek antilichaamfragment; overleg met het antigifcentrum."
+},
+{
+  id: "ecg-051", cat: "Elektrolyten en medicatie", niveau: 3, type: "strook",
+  context: "Vrouw van 69 op de bewaking; ze kreeg een antibioticum en een anti-emeticum. Plots duizelig.",
+  spec: { strook: true, seconds: 8, rate: 220, rhythm: "vt", torsade: true, wideWidth: 180 },
+  vraag: "Wat zie je op de monitor?",
+  opties: [
+    { t: "Torsade de pointes bij verlengd QT", c: true, why: "Polymorfe ventrikeltachycardie waarbij de complexen in amplitude en as rond de basislijn lijken te draaien. Ze treedt op bij een verlengd QT, vaak door een combinatie van medicatie en elektrolytstoornissen." },
+    { t: "Monomorfe ventrikeltachycardie", c: false, why: "Die heeft complexen met een constante vorm en amplitude." },
+    { t: "Voorkamerfibrillatie met aberrantie", c: false, why: "Het beeld is te regelmatig draaiend en te breed." },
+    { t: "Artefact", c: false, why: "De patiënte is symptomatisch en het patroon is te gestructureerd." }
+  ],
+  lezing: {
+    frequentie: "Ongeveer 220/min",
+    ritme: "Polymorfe brede tachycardie met draaiende as",
+    as: "Wisselend",
+    intervallen: "Niet meetbaar tijdens de aanval; vóór de aanval verlengd QT",
+    morfologie: "Amplitude zwelt aan en neemt weer af",
+    stt: "Niet beoordeelbaar"
+  },
+  diagnose: "Torsade de pointes.",
+  beleid: "Bij instabiliteit of geen pols: defibrillatie. Anders magnesiumsulfaat intraveneus, ook bij een normaal magnesium, kalium corrigeren naar de hogere helft van normaal, alle QT-verlengende medicatie stoppen, en de hartfrequentie verhogen met pacing of isoprenaline bij een bradycardie-afhankelijke vorm."
+},
+{
+  id: "ecg-052", cat: "Elektrolyten en medicatie", niveau: 3, type: "12",
+  context: "Man van 29, binnengebracht na een inname van een onbekende hoeveelheid tabletten. Suf, breed QRS.",
+  spec: { rate: 118, wideQRS: true, qrsWidth: 140, leads: { aVR: { r: 6, s: -2, shape: "notched" }, V1: { shape: "rsr", r: 3, s: -6 }, I: { shape: "slurredS", r: 4, s: -3 }, V6: { shape: "slurredS", r: 7, s: -4 } } },
+  vraag: "Sinustachycardie met breed QRS en een prominente terminale R in aVR. Waaraan denk je bij een intoxicatie?",
+  opties: [
+    { t: "Blokkade van de natriumkanalen, klassiek door tricyclische antidepressiva", c: true, why: "Natriumkanaalblokkade verbreedt het QRS en geeft een rechtsdeviatie van de terminale vector, met een R-golf in aVR. Een QRS boven 100 ms voorspelt insulten, boven 160 ms ventriculaire ritmestoornissen." },
+    { t: "Opiaatintoxicatie", c: false, why: "Die geeft ademdepressie en miosis, geen QRS-verbreding." },
+    { t: "Paracetamolintoxicatie", c: false, why: "Die geeft leverschade zonder typisch ECG-beeld." },
+    { t: "Benzodiazepine-intoxicatie", c: false, why: "Die geeft sedatie zonder geleidingsstoornis." }
+  ],
+  lezing: {
+    frequentie: "118/min",
+    ritme: "Sinustachycardie",
+    as: "Rechtsdeviatie van de terminale vector",
+    intervallen: "QRS verbreed, QT vaak verlengd",
+    morfologie: "Terminale R in aVR, brede S in I en V6",
+    stt: "Aspecifiek"
+  },
+  diagnose: "Natriumkanaalblokkade bij intoxicatie, typisch voor tricyclische antidepressiva.",
+  beleid: "Natriumbicarbonaat intraveneus is hier de specifieke behandeling, met herhaalde ECG's om de QRS-breedte te volgen. Monitoring, luchtweg beschermen, en overleg met het antigifcentrum. Vermijd klasse 1-antiaritmica, die de blokkade verergeren."
+},
+
+/* ===================== VARIA ===================== */
+{
+  id: "ecg-053", cat: "Varia", niveau: 2, type: "12",
+  context: "Man van 32 met scherpe pijn op de borst die verbetert bij voorovergebogen zitten, een week na een verkoudheid.",
+  spec: {
+    rate: 94, prDepression: 0.9,
+    leads: { I: { st: 1.2 }, II: { st: 1.6 }, III: { st: 0.8 }, aVF: { st: 1.3 }, V3: { st: 1.8 }, V4: { st: 1.8 }, V5: { st: 1.6 }, V6: { st: 1.2 }, aVR: { st: -1.4 } }
+  },
+  vraag: "Diffuse concave ST-elevatie met PR-depressie. Wat is dit?",
+  opties: [
+    { t: "Acute pericarditis", c: true, why: "Diffuse concave ST-elevatie in bijna alle afleidingen, met PR-depressie en spiegelbeeldige PR-elevatie en ST-depressie in aVR. Er is geen reciproke ST-depressie in een regionaal patroon — dat onderscheidt het van een infarct." },
+    { t: "Anterieure STEMI", c: false, why: "Die is regionaal, met convexe elevatie en reciproke depressie." },
+    { t: "Vroege repolarisatie", c: false, why: "Die is beperkter in uitbreiding, zonder PR-depressie, en verandert niet met de klachten." },
+    { t: "Hyperkaliëmie", c: false, why: "Geen spitse T of brede QRS." }
+  ],
+  lezing: {
+    frequentie: "94/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Geen Q-golven, behouden R-progressie",
+    stt: "Diffuse concave ST-elevatie met PR-depressie; in aVR ST-depressie met PR-elevatie"
+  },
+  diagnose: "Acute pericarditis.",
+  beleid: "Diagnose op minstens twee van vier criteria: typische pijn, pericardwrijven, typische ECG-veranderingen, nieuw of toegenomen pericardvocht. Behandeling met een ontstekingsremmer plus colchicine, dat recidieven duidelijk vermindert. Vraag echocardiografie en meet troponine: bij verhoging spreek je van myopericarditis, wat opname en inspanningsbeperking vraagt."
+},
+{
+  id: "ecg-054", cat: "Varia", niveau: 3, type: "12",
+  context: "Man van 36, gescreend na het plotse overlijden van zijn broer op 40-jarige leeftijd.",
+  spec: { rate: 70, leads: { V1: { r: 3, s: -2, st: 3.0, t: -2.5 }, V2: { r: 3, s: -3, st: 3.2, t: -3 }, V3: { st: 0.8 } } },
+  vraag: "Koepelvormige ST-elevatie in V1–V2 met negatieve T. Wat is dit?",
+  opties: [
+    { t: "Brugada-patroon type 1", c: true, why: "Coved (koepelvormige) ST-elevatie van minstens 2 mm in V1–V2 die overgaat in een negatieve T. Samen met syncope, nachtelijke agonale ademhaling, gedocumenteerde ritmestoornissen of plotse dood in de familie spreek je van het Brugada-syndroom." },
+    { t: "Anteroseptale STEMI", c: false, why: "Die gaat samen met pijn, dynamiek en reciproke veranderingen." },
+    { t: "Rechterbundeltakblok", c: false, why: "Daar is het QRS breed met een echte rSR' en zonder deze typische coved elevatie." },
+    { t: "Vroege repolarisatie", c: false, why: "Die is concaaf met positieve T, meestal in de laterale afleidingen." }
+  ],
+  lezing: {
+    frequentie: "70/min",
+    ritme: "Sinusritme",
+    as: "Normaal",
+    intervallen: "Normaal",
+    morfologie: "Pseudo-rechterbundeltakblokbeeld in V1–V2",
+    stt: "Coved ST-elevatie van meer dan 2 mm met negatieve T in V1–V2"
+  },
+  diagnose: "Brugada-patroon type 1.",
+  beleid: "Verwijs naar cardiologie voor risicostratificatie en familiale screening. Praktisch belangrijk: koorts kan het patroon ontmaskeren en ritmestoornissen uitlokken, dus koorts moet agressief behandeld worden; daarnaast bestaat er een lijst van te vermijden geneesmiddelen, waaronder bepaalde antiaritmica, antidepressiva en anesthetica."
+},
+{
+  id: "ecg-055", cat: "Varia", niveau: 3, type: "12",
+  context: "Man van 61, gevonden buiten na een nacht in de vrieskou. Lichaamstemperatuur 29,4 °C.",
+  spec: { rate: 42, qrsWidth: 120, qt: 90, leads: { II: { osborn: 2.5 }, III: { osborn: 2.0 }, aVF: { osborn: 2.2 }, V4: { osborn: 3.0 }, V5: { osborn: 3.2 }, V6: { osborn: 2.6 }, I: { osborn: 1.8 } }, noise: 1.2 },
+  vraag: "Bradycardie met een extra positieve golf net na het QRS. Wat is dat?",
+  opties: [
+    { t: "Osborn-golven (J-golven) bij hypothermie", c: true, why: "Een positieve deflectie op het J-punt, het best zichtbaar inferieur en lateraal, en groter naarmate de hypothermie dieper is. Daarbij horen bradycardie, verlengde intervallen en vaak rillingsartefact." },
+    { t: "Vroege repolarisatie", c: false, why: "Daar ontbreekt de uitgesproken bradycardie met verlengde intervallen en de klinische context." },
+    { t: "ST-elevatie bij infarct", c: false, why: "Het is een smalle golf op het J-punt, geen elevatie van het hele ST-segment." },
+    { t: "Pacemakerspike", c: false, why: "Die is smal en verticaal en gaat vooraf aan het QRS." }
+  ],
+  lezing: {
+    frequentie: "42/min",
+    ritme: "Sinusbradycardie",
+    as: "Normaal",
+    intervallen: "Verlengde PR, QRS en QT",
+    morfologie: "Osborn-golven op het J-punt; rillingsartefact in de basislijn",
+    stt: "Moeilijk te beoordelen door de artefacten"
+  },
+  diagnose: "Hypothermie met Osborn-golven.",
+  beleid: "Voorzichtig en gecontroleerd opwarmen, met minimale manipulatie: een onderkoeld hart is prikkelbaar en ruwe bewegingen kunnen ventrikelfibrillatie uitlokken. Behandel ritmestoornissen terughoudend; veel ervan verdwijnen bij opwarming. Zoek de oorzaak van de blootstelling, inclusief intoxicatie, hypoglycemie, hypothyreoïdie en een val."
+},
+{
+  id: "ecg-056", cat: "Varia", niveau: 2, type: "12",
+  context: "Vrouw van 88 met een pacemaker, nu duizelig en zwak. Monitor toont spikes.",
+  spec: { rate: 65, rhythm: "paced", captureFail: true, leads: {} },
+  vraag: "Er zijn pacemakerspikes zichtbaar, maar niet elke spike wordt gevolgd door een QRS. Wat betekent dat?",
+  opties: [
+    { t: "Verlies van capture: de stimulus wekt geen kamerdepolarisatie op", c: true, why: "Een spike zonder daaropvolgend QRS betekent dat de prikkel de kamer niet activeert. Oorzaken zijn onder meer een verplaatste of gebroken elektrode, een te lage output, fibrose rond de elektrodepunt, uitgeputte batterij, en metabole factoren zoals hyperkaliëmie of ernstige acidose." },
+    { t: "Normale pacemakerfunctie", c: false, why: "Dan volgt op elke spike een breed QRS." },
+    { t: "Overdetectie", c: false, why: "Daarbij onderdrukt de pacemaker zichzelf ten onrechte, met pauzes zonder spikes." },
+    { t: "Ventrikeltachycardie", c: false, why: "Het beeld is traag en er zijn spikes zichtbaar." }
+  ],
+  lezing: {
+    frequentie: "Ingesteld rond 65/min, effectief lager",
+    ritme: "Gestimuleerd met intermitterend verlies van capture",
+    as: "Niet relevant",
+    intervallen: "Breed QRS bij de geslaagde slagen",
+    morfologie: "Spikes zonder volgend QRS",
+    stt: "Niet beoordeelbaar"
+  },
+  diagnose: "Pacemakerdisfunctie met verlies van capture.",
+  beleid: "Monitoring, controleer kalium en zuur-basestatus, en verwittig onmiddellijk cardiologie voor uitlezing van de pacemaker en een RX thorax om de elektrodepositie te beoordelen. Houd bij symptomatische bradycardie transcutane pacing en atropine klaar."
+},
+{
+  id: "ecg-057", cat: "Varia", niveau: 2, type: "12",
+  context: "Vrouw van 74 op de afdeling. De monitor alarmeert voor 'ventrikeltachycardie', maar de patiënte zit rustig te praten.",
+  spec: { rate: 76, artifact: { start: 600, duration: 1600, amp: 3.2 }, noise: 0.6 },
+  vraag: "Hoe herken je dat dit artefact is en geen ventrikeltachycardie?",
+  opties: [
+    { t: "De normale QRS-complexen lopen op hetzelfde tempo door de 'tachycardie' heen, en de patiënte is klachtenvrij", c: true, why: "Bij artefact blijft het onderliggende ritme zichtbaar: je kunt de normale QRS-complexen door de chaos heen volgen, op hun eigen regelmatige tijdstippen. Bovendien is de afwijking vaak beperkt tot één of enkele afleidingen." },
+    { t: "Omdat de patiënte oud is", c: false, why: "Leeftijd zegt niets." },
+    { t: "Omdat de frequentie onder 150 ligt", c: false, why: "Dat sluit ventrikeltachycardie niet uit." },
+    { t: "Omdat het QRS smal is tijdens de episode", c: false, why: "Tijdens de artefactzone is het QRS net niet goed beoordeelbaar; de sleutel is de doorlopende onderliggende cyclus." }
+  ],
+  lezing: {
+    frequentie: "76/min, doorlopend",
+    ritme: "Sinusritme met een zone van hoogfrequente ruis",
+    as: "Normaal buiten de artefactzone",
+    intervallen: "Normaal",
+    morfologie: "Scherpe, onfysiologische uitslagen zonder herkenbare ST-T",
+    stt: "Niet beoordeelbaar in de artefactzone"
+  },
+  diagnose: "Bewegings- of spierartefact dat een ventriculaire ritmestoornis nabootst.",
+  beleid: "Kijk altijd eerst naar de patiënt, niet naar de monitor. Zoek daarna de doorlopende QRS-complexen door de ruis heen. Controleer de elektroden, de huidvoorbereiding en de kabels, en maak het ECG opnieuw. Noteer het als artefact, zodat niemand later op basis van dat strookje behandeld wordt."
+},
+{
+  id: "ecg-058", cat: "Varia", niveau: 1, type: "12",
+  context: "Vrouw van 52 met moeheid en gewichtstoename. Schildklierfunctie nog niet bekend.",
+  spec: { rate: 48, lowVoltage: true, qt: 60, leads: { II: { t: 0.8 }, V4: { t: 1.2 }, V5: { t: 1.0 } } },
+  vraag: "Bradycardie met lage voltages en afgevlakte T-toppen. Waaraan denk je?",
+  opties: [
+    { t: "Hypothyreoïdie", c: true, why: "Sinusbradycardie, lage voltages, afgevlakte T-toppen en een verlengd QT vormen samen een klassiek beeld. Bij ernstige hypothyreoïdie kan er ook pericardvocht zijn, wat de voltages verder verlaagt." },
+    { t: "Hyperthyreoïdie", c: false, why: "Die geeft juist sinustachycardie of voorkamerfibrillatie." },
+    { t: "Hyperkaliëmie", c: false, why: "Daar zijn de T-toppen hoog en spits." },
+    { t: "Acute ischemie", c: false, why: "Er zijn geen ST-afwijkingen en geen klachten." }
+  ],
+  lezing: {
+    frequentie: "48/min",
+    ritme: "Sinusbradycardie",
+    as: "Normaal",
+    intervallen: "QT verlengd",
+    morfologie: "Lage voltages in alle afleidingen",
+    stt: "Afgevlakte T-toppen"
+  },
+  diagnose: "ECG-beeld passend bij hypothyreoïdie.",
+  beleid: "Bepaal TSH en vrij T4. Andere oorzaken van lage voltages blijven in de differentiaal: pericardvocht, obesitas, emfyseem, uitgebreide infarcering en amyloïdose — bij die laatste is de combinatie van laag voltage met dikke wanden op echocardiografie juist het alarmsignaal."
+},
+
+/* ===================== TELEMETRIE ===================== */
+{
+  id: "ecg-059", cat: "Telemetrie", niveau: 1, type: "strook",
+  context: "Monitorstrook op de afdeling; de patiënt voelt hartkloppingen.",
+  spec: { strook: true, seconds: 10, rate: 142, rhythm: "af" },
+  vraag: "Wat is het ritme?",
+  opties: [
+    { t: "Voorkamerfibrillatie met snelle kamerrespons", c: true, why: "Onregelmatig onregelmatig, geen P-toppen, smalle complexen. De onregelmatigheid is volstrekt willekeurig, zonder herhalend patroon." },
+    { t: "Sinustachycardie", c: false, why: "Die is regelmatig met zichtbare P-toppen." },
+    { t: "Voorkamerflutter 2:1", c: false, why: "Die is regelmatig met zaagtandgolven." },
+    { t: "Multifocale atriale tachycardie", c: false, why: "Daar zie je verschillende P-morfologieën vóór de complexen." }
+  ],
+  lezing: {
+    frequentie: "Ongeveer 142/min",
+    ritme: "Onregelmatig onregelmatig zonder P-toppen",
+    as: "Niet beoordeelbaar",
+    intervallen: "Smal QRS",
+    morfologie: "Fijne fibrillatiegolven in de basislijn",
+    stt: "Niet betrouwbaar te beoordelen"
+  },
+  diagnose: "Voorkamerfibrillatie met snelle kamerrespons.",
+  beleid: "Beoordeel de patiënt, niet alleen de monitor: bloeddruk, bewustzijn, pijn en kortademigheid. Maak altijd een ECG met twaalf afleidingen ter bevestiging. Zoek de uitlokker en beslis over frequentiecontrole en antistolling."
+},
+{
+  id: "ecg-060", cat: "Telemetrie", niveau: 2, type: "strook",
+  context: "Monitorstrook bij een patiënt met een oud infarct. Hij merkte niets.",
+  spec: { strook: true, seconds: 10, rate: 76, pvcAt: [3400, 3760, 4120, 4480, 4840] },
+  vraag: "Vijf opeenvolgende brede complexen bij 165/min, daarna weer sinusritme. Hoe noem je dit?",
+  opties: [
+    { t: "Niet-aanhoudende ventrikeltachycardie", c: true, why: "Drie of meer opeenvolgende ventriculaire slagen die binnen 30 seconden vanzelf stoppen en geen hemodynamische weerslag hebben. Bij structureel hartlijden is dit een signaal, geen toevalsbevinding." },
+    { t: "Aanhoudende ventrikeltachycardie", c: false, why: "Die duurt langer dan 30 seconden of vraagt onmiddellijke beëindiging wegens instabiliteit." },
+    { t: "Bigeminie", c: false, why: "Daar wisselen sinusslagen en extrasystolen elkaar af." },
+    { t: "Artefact", c: false, why: "De complexen hebben een fysiologische opbouw en worden gevolgd door een compensatoire pauze." }
+  ],
+  lezing: {
+    frequentie: "Basis 76/min, tijdens de episode ongeveer 165/min",
+    ritme: "Korte reeks brede complexen",
+    as: "Niet beoordeelbaar",
+    intervallen: "Breed QRS tijdens de episode",
+    morfologie: "Monomorf",
+    stt: "Niet beoordeelbaar"
+  },
+  diagnose: "Niet-aanhoudende ventrikeltachycardie.",
+  beleid: "Bewaar de strook. Corrigeer kalium en magnesium, zoek ischemie en herzie QT-verlengende medicatie. Beoordeel de linkerventrikelfunctie: bij een verminderde ejectiefractie verandert dit de risico-inschatting en de bespreking over een defibrillator. Overleg met cardiologie."
+},
+{
+  id: "ecg-061", cat: "Telemetrie", niveau: 1, type: "strook",
+  context: "Alarm op de monitor; de patiënt reageert niet en heeft geen pols.",
+  spec: { strook: true, seconds: 8, rhythm: "vf" },
+  vraag: "Wat doe je onmiddellijk?",
+  opties: [
+    { t: "Defibrilleren en reanimatie starten", c: true, why: "Ventrikelfibrillatie is een schokbaar ritme: zo snel mogelijk defibrilleren, met hoogkwalitatieve thoraxcompressies tussen de schokken door en minimale onderbrekingen." },
+    { t: "Gesynchroniseerde cardioversie", c: false, why: "Synchronisatie is onmogelijk zonder herkenbaar QRS; het toestel zal niet afvuren." },
+    { t: "Amiodarone geven en wachten", c: false, why: "Medicatie komt pas na de eerste schokken, nooit in de plaats ervan." },
+    { t: "Eerst een ECG met twaalf afleidingen maken", c: false, why: "Dat kost kostbare tijd bij een patiënt zonder pols." }
+  ],
+  lezing: {
+    frequentie: "Niet meetbaar",
+    ritme: "Chaotische, ongeorganiseerde elektrische activiteit zonder herkenbare complexen",
+    as: "Niet van toepassing",
+    intervallen: "Niet van toepassing",
+    morfologie: "Wisselende amplitude en frequentie",
+    stt: "Niet van toepassing"
+  },
+  diagnose: "Ventrikelfibrillatie.",
+  beleid: "Volg het reanimatiealgoritme: schok, onmiddellijk hervatten van compressies, tweeminutencycli, adrenaline na de derde schok en amiodarone volgens protocol. Zoek de omkeerbare oorzaken, en denk na de terugkeer van circulatie onmiddellijk aan een coronaire oorzaak."
+},
+{
+  id: "ecg-062", cat: "Telemetrie", niveau: 2, type: "strook",
+  context: "Monitorstrook; de verpleegkundige roept je omdat de patiënt plots bewusteloos werd.",
+  spec: { strook: true, seconds: 10, rhythm: "asystole", beatsBefore: 4, rate: 62 },
+  vraag: "Na vier normale slagen volgt een vlakke lijn. Wat controleer je eerst?",
+  opties: [
+    { t: "De patiënt zelf en de elektroden, en tegelijk starten met reanimatie als er geen pols is", c: true, why: "Asystolie op de monitor kan echt zijn of het gevolg van een losgekomen elektrode. Beoordeel de patiënt onmiddellijk: geen reactie en geen pols betekent reanimatie starten; tegelijk controleer je de aansluitingen en bevestig je in meer dan één afleiding." },
+    { t: "Onmiddellijk defibrilleren", c: false, why: "Asystolie is niet schokbaar; defibrilleren heeft geen zin en onderbreekt de compressies." },
+    { t: "Een ECG met twaalf afleidingen maken", c: false, why: "Veel te traag in deze situatie." },
+    { t: "Wachten tot de monitor zichzelf herstelt", c: false, why: "Levensgevaarlijk." }
+  ],
+  lezing: {
+    frequentie: "62/min vóór de pauze, daarna nul",
+    ritme: "Sinusritme gevolgd door afwezigheid van elektrische activiteit",
+    as: "Niet van toepassing",
+    intervallen: "Normaal vóór de pauze",
+    morfologie: "Geen complexen tijdens de vlakke lijn",
+    stt: "Niet van toepassing"
+  },
+  diagnose: "Asystolie (na bevestiging aan het bed).",
+  beleid: "Reanimatie met compressies en adrenaline; asystolie is niet schokbaar. Zoek de omkeerbare oorzaken, met bijzondere aandacht voor hypoxie, hypovolemie, hyperkaliëmie, hypothermie, tamponnade, spanningspneumothorax, trombose en toxines."
+},
+{
+  id: "ecg-063", cat: "Telemetrie", niveau: 2, type: "strook",
+  context: "Monitorstrook bij een patiënt die net naar het toilet geholpen werd. Hij voelt zich prima.",
+  spec: { strook: true, seconds: 10, rate: 82, artifact: { start: 2500, duration: 4000, amp: 2.6 } },
+  vraag: "De monitor alarmeert. Wat is je beoordeling?",
+  opties: [
+    { t: "Bewegingsartefact: het onderliggende ritme loopt regelmatig door", c: true, why: "Je kunt de normale complexen op hun verwachte tijdstippen door de ruis heen volgen, en de patiënt is klachtenvrij. Dat is de combinatie die artefact van een echte ritmestoornis onderscheidt." },
+    { t: "Ventrikelfibrillatie", c: false, why: "Dan zou de patiënt bewusteloos zijn en zou er geen onderliggend regelmatig ritme zichtbaar blijven." },
+    { t: "Torsade de pointes", c: false, why: "Die heeft een herkenbare draaiende structuur en geeft klachten." },
+    { t: "Voorkamerfibrillatie", c: false, why: "Het ritme buiten de ruis is regelmatig met P-toppen." }
+  ],
+  lezing: {
+    frequentie: "82/min, doorlopend",
+    ritme: "Sinusritme met een zone van ruis",
+    as: "Niet beoordeelbaar",
+    intervallen: "Normaal",
+    morfologie: "Hoogfrequente onfysiologische uitslagen",
+    stt: "Niet beoordeelbaar tijdens de ruis"
+  },
+  diagnose: "Bewegingsartefact.",
+  beleid: "Kijk naar de patiënt vóór je iets anders doet. Controleer en vervang zo nodig de elektroden, bereid de huid goed voor en zorg voor kabelontlasting. Documenteer het als artefact: anders blijft het strookje in het dossier zitten als een vermeende ritmestoornis."
+},
+{
+  id: "ecg-064", cat: "Telemetrie", niveau: 1, type: "strook",
+  context: "Monitorstrook bij een patiënte met een recent geplaatste pacemaker.",
+  spec: { strook: true, seconds: 8, rate: 68, rhythm: "paced" },
+  vraag: "Hoe beoordeel je deze strook?",
+  opties: [
+    { t: "Normaal kamergestimuleerd ritme: elke spike wordt gevolgd door een breed QRS", c: true, why: "Capture is aanwezig: elke stimulus leidt tot depolarisatie. Het brede complex met discordante T hoort bij stimulatie vanuit de rechterventrikel." },
+    { t: "Verlies van capture", c: false, why: "Dan zie je spikes zonder volgend complex." },
+    { t: "Ventrikeltachycardie", c: false, why: "De frequentie is 68 en er gaan spikes aan vooraf." },
+    { t: "Linkerbundeltakblok", c: false, why: "De spikes verraden dat het om pacing gaat." }
+  ],
+  lezing: {
+    frequentie: "68/min",
+    ritme: "Regelmatig, kamergestimuleerd",
+    as: "Niet beoordeelbaar op één afleiding",
+    intervallen: "Breed QRS",
+    morfologie: "Scherpe spike vóór elk complex",
+    stt: "Discordante T, normaal bij pacing"
+  },
+  diagnose: "Normaal functionerend pacemakerritme.",
+  beleid: "Beoordeel bij elke pacemakerstrook twee dingen: sensing en capture. Vergelijk met de instellingen en met eerdere registraties, en wees bij ischemieverdenking bedacht op de beperkte interpreteerbaarheid van de ST-segmenten."
+},
+{
+  id: "ecg-065", cat: "Telemetrie", niveau: 2, type: "strook",
+  context: "Monitorstrook bij een patiënte van 62 die zich goed voelt.",
+  spec: { strook: true, seconds: 10, rate: 72, av: "wenckebach", wenckebach: [160, 220, 290, null] },
+  vraag: "Wat gebeurt er met de PR-tijd vóór de uitval?",
+  opties: [
+    { t: "Ze wordt progressief langer tot één slag wegvalt", c: true, why: "Dat is het patroon van Wenckebach. Een handig hulpmiddel: de RR-afstand wordt juist korter naarmate de PR-tijd toeneemt, en de pauze is korter dan tweemaal de voorgaande RR-afstand." },
+    { t: "Ze blijft constant", c: false, why: "Dat is Mobitz II, met een ander en gevaarlijker beloop." },
+    { t: "Ze wordt korter", c: false, why: "Dat komt niet voor bij dit blok." },
+    { t: "Er zijn helemaal geen P-toppen", c: false, why: "De P-toppen lopen gewoon door, ook tijdens de pauze." }
+  ],
+  lezing: {
+    frequentie: "Voorkamerfrequentie 72/min, effectieve kamerfrequentie lager",
+    ritme: "Sinusritme met periodieke uitval na progressieve PR-verlenging",
+    as: "Niet beoordeelbaar",
+    intervallen: "Toenemende PR-tijd",
+    morfologie: "Smal QRS",
+    stt: "Geen afwijkingen"
+  },
+  diagnose: "Tweedegraads AV-blok Mobitz I (Wenckebach).",
+  beleid: "Bij een asymptomatische patiënte met smal QRS volstaat opvolging en herziening van AV-nodale medicatie. Tel bij elke pauze de P-toppen: lopen ze door, dan is het een geleidingsprobleem; ontbreken ze, dan is het een sinusprobleem."
+},
+{
+  id: "ecg-066", cat: "Telemetrie", niveau: 3, type: "strook",
+  context: "Monitorstrook bij een patiënt met nierfalen die zich zwak voelt. Kalium nog niet bekend.",
+  spec: { strook: true, seconds: 10, rate: 46, qrsWidth: 175, wideQRS: true, leads: { II: { p: 0, t: 7, shape: null } } },
+  vraag: "Trage, zeer brede complexen zonder zichtbare P-toppen bij een nierpatiënt. Waaraan denk je eerst?",
+  opties: [
+    { t: "Ernstige hyperkaliëmie", c: true, why: "Het verdwijnen van de P-toppen met toenemende verbreding van het QRS en hoge spitse T-toppen is het beeld van gevorderde hyperkaliëmie, op weg naar een sinusoïdaal patroon en hartstilstand. Bij een nierpatiënt is dat de eerste gedachte." },
+    { t: "Idioventriculair escaperitme zonder metabole oorzaak", c: false, why: "Mogelijk, maar bij nierfalen moet je eerst hyperkaliëmie uitsluiten en empirisch behandelen." },
+    { t: "Ventrikeltachycardie", c: false, why: "Daarvoor is de frequentie te traag." },
+    { t: "Pacemakerritme", c: false, why: "Er zijn geen spikes zichtbaar." }
+  ],
+  lezing: {
+    frequentie: "46/min",
+    ritme: "Traag, regelmatig, geen P-toppen",
+    as: "Niet beoordeelbaar",
+    intervallen: "QRS sterk verbreed",
+    morfologie: "Complexen gaan vloeiend over in de T-golf",
+    stt: "Hoge spitse T-toppen"
+  },
+  diagnose: "Ernstige hyperkaliëmie met dreigend sinusoïdaal patroon.",
+  beleid: "Behandel onmiddellijk en empirisch: calcium intraveneus, daarna insuline met glucose en salbutamol, en regel verwijdering via diurese of dringende dialyse. Wacht niet op het laboresultaat — dit ECG is op zichzelf een behandelindicatie bij een patiënt met nierfalen."
+}
+
+]);
+
+</script>
+<script>
 /* Long Cases — interne geneeskunde. Engine + UI. */
 (function () {
   "use strict";
@@ -7459,6 +9419,17 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
       statBlock("Gem. zelfscore", avg + (total ? " / 5" : "")) +
       "</div></div>";
 
+    var eset = ecgDailySet(), egedaan = (eset.done || []).length;
+    h += "<h2>ECG's van vandaag</h2>";
+    h += '<div class="card"><div class="chips" style="margin:0 0 8px"><span class="chip accent">doel ' + ECG_DOEL + " per dag</span>" +
+      '<span class="chip">' + egedaan + "/" + ECG_DOEL + "</span>" +
+      (egedaan >= ECG_DOEL ? '<span class="chip good">gehaald</span>' : "") + "</div>";
+    h += '<div class="progressbar"><i style="width:' + Math.round((egedaan / ECG_DOEL) * 100) + '%"></i></div>';
+    h += '<div class="btn-row" style="margin-top:12px">' +
+      (egedaan >= ECG_DOEL ? '<button class="btn ghost" id="ecgExtra">Nog vijf extra</button>'
+        : '<button class="btn" id="ecgStart">' + (egedaan ? "Verder doen" : "Start") + "</button>") +
+      '<button class="btn ghost" data-tab-go="ecg">Overzicht</button></div></div>';
+
     h += "<h2>Snel verder</h2>";
     var recent = (d.attempts || []).slice(-3).reverse();
     if (!recent.length) {
@@ -7556,6 +9527,14 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
           '<div class="body"><div class="t">' + esc(x.c.title) + '</div><div class="small muted">' + esc(x.c.discipline) + "</div></div></button>";
       }).join("");
     }
+
+    var st2 = ecgStats(), tot2 = 0, ok2 = 0;
+    Object.keys(st2).forEach(function (k) { tot2 += st2[k].n || 0; ok2 += st2[k].ok || 0; });
+    h += "<h2>ECG-training</h2><div class=\"card flat\"><div style=\"display:flex;gap:18px;flex-wrap:wrap\">" +
+      statBlock("ECG-reeks", ecgStreak() + " dagen") +
+      statBlock("ECG's gedaan", String(tot2)) +
+      statBlock("Juist", tot2 ? Math.round((ok2 / tot2) * 100) + "%" : "—") +
+      "</div></div>";
 
     h += "<h2>Geschiedenis</h2>";
     var hist = (d.attempts || []).slice(-25).reverse();
@@ -7947,15 +9926,254 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
     if (el) el.textContent = Store.data.streak || 0;
   }
 
+
+  /* ================= ECG-MODULE ================= */
+  var ECGS = (window.VBN_ECG || []).slice();
+  var ECG_CATS = [];
+  (function () {
+    var seen = {};
+    ECGS.forEach(function (e) { if (!seen[e.cat]) { seen[e.cat] = 1; ECG_CATS.push(e.cat); } });
+  })();
+  var ECG_DOEL = 5;
+
+  function ecgById(id) { for (var i = 0; i < ECGS.length; i++) if (ECGS[i].id === id) return ECGS[i]; return null; }
+
+  function ecgStats() { Store.data.ecgStats = Store.data.ecgStats || {}; return Store.data.ecgStats; }
+
+  function ecgDailySet() {
+    var day = todayStr(), d = Store.data;
+    d.ecgDaily = d.ecgDaily || {};
+    if (d.ecgDaily[day] && d.ecgDaily[day].ids && d.ecgDaily[day].ids.length) return d.ecgDaily[day];
+    var st = ecgStats();
+    var pool = ECGS.slice().sort(function (a, b) {
+      var ta = (st[a.id] && st[a.id].lastTs) || 0, tb = (st[b.id] && st[b.id].lastTs) || 0;
+      if (ta !== tb) return ta - tb;                       // nooit gezien of langst geleden eerst
+      return (hashStr(a.id + day) % 1000) - (hashStr(b.id + day) % 1000);
+    });
+    var ids = [], cats = {}, zwaar = 0, strook = 0;
+    function neem(e) {
+      ids.push(e.id); cats[e.cat] = (cats[e.cat] || 0) + 1;
+      if (e.niveau >= 3) zwaar++;
+      if (e.type === "strook") strook++;
+    }
+    // ronde 1: gespreid over categorieën, hoogstens één pittige, hoogstens twee uit dezelfde categorie
+    pool.forEach(function (e) {
+      if (ids.length >= ECG_DOEL) return;
+      if (ids.indexOf(e.id) !== -1) return;
+      if (e.niveau >= 3 && zwaar >= 1) return;
+      if ((cats[e.cat] || 0) >= 2) return;
+      neem(e);
+    });
+    // ronde 2: aanvullen als er te weinig overbleven
+    pool.forEach(function (e) {
+      if (ids.length >= ECG_DOEL) return;
+      if (ids.indexOf(e.id) === -1) neem(e);
+    });
+    // zorg dat er af en toe telemetrie bij zit
+    if (strook === 0 && hashStr(day) % 2 === 0) {
+      var tele = pool.filter(function (e) { return e.type === "strook" && ids.indexOf(e.id) === -1; })[0];
+      if (tele) ids[ECG_DOEL - 1] = tele.id;
+    }
+    d.ecgDaily[day] = { ids: ids, done: [], ok: 0 };
+    Store.push();
+    return d.ecgDaily[day];
+  }
+
+  function ecgStreak() {
+    var d = Store.data, days = Object.keys(d.ecgDaily || {}).filter(function (k) {
+      return (d.ecgDaily[k].done || []).length >= ECG_DOEL;
+    }).sort();
+    if (!days.length) return 0;
+    var t = todayStr(), last = days[days.length - 1];
+    if (dayDiff(t, last) > 1) return 0;
+    var n = 1;
+    for (var i = days.length - 1; i > 0; i--) {
+      if (dayDiff(days[i], days[i - 1]) === 1) n++; else break;
+    }
+    return n;
+  }
+
+  function ecgBlok(e) {
+    var svg = window.ECGX ? window.ECGX.render(e.spec || {}) : "";
+    return '<div class="ecg-wrap">' + svg + "</div>" +
+      '<p class="tiny muted">Schematisch ' + (e.type === "strook" ? "ritmestrook, 25 mm/s" : "12-afleidingen-ECG, 25 mm/s, 10 mm/mV") + "</p>";
+  }
+
+  function renderEcgRun() {
+    var set = current.set, i = current.idx, e = ecgById(set.ids[i]);
+    if (!e) { current = null; return render(); }
+    var gekozen = current.gekozen;
+    var h = '<button class="btn ghost sm" data-tab-go="ecg" style="margin-top:14px">← Stoppen</button>';
+    h += '<div class="progressbar" style="margin-top:12px"><i style="width:' + Math.round((i / ECG_DOEL) * 100) + '%"></i></div>';
+    h += '<p class="tiny muted">ECG ' + (i + 1) + " van " + ECG_DOEL + " · " + esc(e.cat) + " · " + diffLabel(e.niveau) + "</p>";
+    h += '<div class="card"><p class="small muted" style="margin-top:0">' + esc(e.context) + "</p>";
+    h += ecgBlok(e);
+    h += "<h2>" + esc(e.vraag) + "</h2>";
+    h += (e.opties || []).map(function (o, k) {
+      var cls = "opt";
+      if (gekozen !== undefined) {
+        if (o.c) cls += " correct";
+        else if (gekozen === k) cls += " wrong";
+      }
+      return '<button class="' + cls + '" data-ecgans="' + k + '"' + (gekozen !== undefined ? " disabled" : "") + ">" +
+        '<span class="lt">' + "ABCDEF"[k] + "</span>" + esc(o.t) +
+        (gekozen !== undefined && (o.c || gekozen === k) ? '<span class="why">' + esc(o.why || "") + "</span>" : "") +
+        "</button>";
+    }).join("");
+    if (gekozen !== undefined) {
+      var L = e.lezing || {};
+      h += '<details class="qa" open><summary>Systematische lezing</summary><div class="ans small">' +
+        "<p><strong>Frequentie:</strong> " + esc(L.frequentie) + "</p>" +
+        "<p><strong>Ritme:</strong> " + esc(L.ritme) + "</p>" +
+        "<p><strong>As:</strong> " + esc(L.as) + "</p>" +
+        "<p><strong>Intervallen:</strong> " + esc(L.intervallen) + "</p>" +
+        "<p><strong>Morfologie:</strong> " + esc(L.morfologie) + "</p>" +
+        "<p><strong>ST en T:</strong> " + esc(L.stt) + "</p></div></details>";
+      h += '<div class="stage"><div class="stage-label">Diagnose</div><p class="small">' + esc(e.diagnose) + "</p></div>";
+      h += '<div class="stage" style="border-color:var(--text-3)"><div class="stage-label" style="color:var(--text-3)">Beleid</div><p class="small">' + esc(e.beleid) + "</p></div>";
+      h += '<button class="btn block" id="ecgNext" style="margin-top:10px">' + (i + 1 >= ECG_DOEL ? "Afronden" : "Volgend ECG") + "</button>";
+    }
+    h += "</div>";
+    view.innerHTML = h;
+    if (gekozen === undefined) scrollTop();
+  }
+
+  function renderEcgKlaar() {
+    var set = current.set;
+    var h = "<h1>Klaar voor vandaag</h1>";
+    h += '<div class="card"><p><strong>' + set.ok + " van " + ECG_DOEL + "</strong> juist.</p>";
+    var str = ecgStreak();
+    h += '<p class="small muted">ECG-reeks: ' + str + " dag" + (str === 1 ? "" : "en") + " op rij.</p>";
+    h += '<div class="btn-row"><button class="btn ghost" data-tab-go="ecg">Naar het overzicht</button>' +
+      '<button class="btn ghost" id="ecgExtra">Nog vijf extra</button></div></div>';
+    h += "<h2>Wat je net zag</h2>";
+    h += set.ids.map(function (id, k) {
+      var e = ecgById(id); if (!e) return "";
+      var goed = (set.done || []).indexOf(id) !== -1 && (set.okIds || []).indexOf(id) !== -1;
+      return '<button type="button" class="case-item" data-ecgopen="' + esc(id) + '"><div class="num">' + (goed ? "✓" : "–") + "</div>" +
+        '<div class="body"><div class="t">' + esc(e.diagnose) + '</div><div class="small muted">' + esc(e.cat) + "</div></div></button>";
+    }).join("");
+    view.innerHTML = h;
+    scrollTop();
+  }
+
+  function renderEcg() {
+    var d = Store.data, set = ecgDailySet(), gedaan = (set.done || []).length;
+    var h = "<h1>ECG-training</h1>";
+    h += '<p class="muted small">Doel: ' + ECG_DOEL + " ECG's per dag. De nadruk ligt op wat je elke dag tegenkomt, met af en toe iets pittigers en af en toe een telemetriestrook.</p>";
+    h += '<div class="card"><div class="chips" style="margin:0 0 8px"><span class="chip accent">vandaag</span>' +
+      '<span class="chip">' + gedaan + "/" + ECG_DOEL + " gedaan</span>" +
+      '<span class="chip">🔥 ' + ecgStreak() + " d</span></div>";
+    h += '<div class="progressbar"><i style="width:' + Math.round((gedaan / ECG_DOEL) * 100) + '%"></i></div>';
+    h += '<div class="btn-row" style="margin-top:12px">' +
+      (gedaan >= ECG_DOEL
+        ? '<button class="btn" id="ecgExtra">Nog vijf extra</button>'
+        : '<button class="btn" id="ecgStart">' + (gedaan ? "Verder doen" : "Start de vijf van vandaag") + "</button>") +
+      "</div></div>";
+
+    var tot = 0, ok = 0, st = ecgStats();
+    Object.keys(st).forEach(function (k) { tot += st[k].n || 0; ok += st[k].ok || 0; });
+    h += '<div class="card flat"><div style="display:flex;gap:18px;flex-wrap:wrap">' +
+      statBlock("ECG's gedaan", String(tot)) +
+      statBlock("Juist", tot ? Math.round((ok / tot) * 100) + "%" : "—") +
+      statBlock("In de databank", String(ECGS.length)) +
+      "</div></div>";
+
+    h += "<h2>Per categorie</h2><div class=\"card flat\">";
+    ECG_CATS.forEach(function (cat) {
+      var lijst = ECGS.filter(function (e) { return e.cat === cat; });
+      var n = 0, g = 0;
+      lijst.forEach(function (e) { var x = st[e.id]; if (x) { n += x.n; g += x.ok; } });
+      var pct = n ? Math.round((g / n) * 100) : 0;
+      h += '<div class="bar"><div class="lbl">' + esc(cat) + '</div><div class="track"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="val">' + (n ? pct + "%" : "—") + " · " + lijst.length + "</div></div>";
+    });
+    h += "</div>";
+
+    h += "<h2>Vrij oefenen</h2>";
+    ECG_CATS.forEach(function (cat) {
+      h += '<div class="disc-head" data-disc="ecg-' + esc(cat) + '"><h2>' + esc(cat) + "</h2>" +
+        '<span class="disc-count">' + ECGS.filter(function (e) { return e.cat === cat; }).length + "</span></div>";
+      h += '<div data-disc-body="ecg-' + esc(cat) + '" style="display:none">';
+      h += ECGS.filter(function (e) { return e.cat === cat; }).map(function (e, i) {
+        var x = st[e.id];
+        return '<button type="button" class="case-item" data-ecgopen="' + esc(e.id) + '"><div class="num">' + (i + 1) + "</div>" +
+          '<div class="body"><div class="t">' + esc(e.context) + "</div>" +
+          '<div class="chips"><span class="chip">' + diffLabel(e.niveau) + "</span>" +
+          '<span class="chip">' + (e.type === "strook" ? "telemetrie" : "12 afleidingen") + "</span>" +
+          (x ? '<span class="chip ' + (x.ok === x.n ? "good" : "") + '">' + x.ok + "/" + x.n + " juist</span>" : "") +
+          "</div></div></button>";
+      }).join("");
+      h += "</div>";
+    });
+    view.innerHTML = h;
+  }
+
+  function renderEcgLos() {
+    var e = current.ecg, gekozen = current.gekozen;
+    var h = '<button class="btn ghost sm" data-tab-go="ecg" style="margin-top:14px">← Terug</button>';
+    h += '<div class="chips" style="margin:12px 0 0"><span class="chip accent">' + esc(e.cat) + '</span><span class="chip">' + diffLabel(e.niveau) + "</span></div>";
+    h += '<div class="card"><p class="small muted" style="margin-top:0">' + esc(e.context) + "</p>";
+    h += ecgBlok(e);
+    h += "<h2>" + esc(e.vraag) + "</h2>";
+    h += (e.opties || []).map(function (o, k) {
+      var cls = "opt";
+      if (gekozen !== undefined) { if (o.c) cls += " correct"; else if (gekozen === k) cls += " wrong"; }
+      return '<button class="' + cls + '" data-ecgans="' + k + '"' + (gekozen !== undefined ? " disabled" : "") + ">" +
+        '<span class="lt">' + "ABCDEF"[k] + "</span>" + esc(o.t) +
+        (gekozen !== undefined && (o.c || gekozen === k) ? '<span class="why">' + esc(o.why || "") + "</span>" : "") + "</button>";
+    }).join("");
+    if (gekozen !== undefined) {
+      var L = e.lezing || {};
+      h += '<details class="qa" open><summary>Systematische lezing</summary><div class="ans small">' +
+        "<p><strong>Frequentie:</strong> " + esc(L.frequentie) + "</p><p><strong>Ritme:</strong> " + esc(L.ritme) + "</p>" +
+        "<p><strong>As:</strong> " + esc(L.as) + "</p><p><strong>Intervallen:</strong> " + esc(L.intervallen) + "</p>" +
+        "<p><strong>Morfologie:</strong> " + esc(L.morfologie) + "</p><p><strong>ST en T:</strong> " + esc(L.stt) + "</p></div></details>";
+      h += '<div class="stage"><div class="stage-label">Diagnose</div><p class="small">' + esc(e.diagnose) + "</p></div>";
+      h += '<div class="stage" style="border-color:var(--text-3)"><div class="stage-label" style="color:var(--text-3)">Beleid</div><p class="small">' + esc(e.beleid) + "</p></div>";
+    }
+    h += "</div>";
+    view.innerHTML = h;
+  }
+
+  function ecgBeantwoord(k) {
+    var e = current.mode === "ecgrun" ? ecgById(current.set.ids[current.idx]) : current.ecg;
+    if (!e || current.gekozen !== undefined) return;
+    current.gekozen = k;
+    var juist = !!(e.opties[k] && e.opties[k].c);
+    var st = ecgStats();
+    var x = st[e.id] || { n: 0, ok: 0 };
+    x.n++; if (juist) x.ok++; x.lastTs = Date.now();
+    st[e.id] = x;
+    if (current.mode === "ecgrun") {
+      var set = current.set;
+      set.done = set.done || []; set.okIds = set.okIds || [];
+      if (set.done.indexOf(e.id) === -1) set.done.push(e.id);
+      if (juist && set.okIds.indexOf(e.id) === -1) { set.okIds.push(e.id); set.ok = (set.ok || 0) + 1; }
+      var dag = todayStr();
+      if ((Store.data.days || []).indexOf(dag) === -1) {
+        Store.data.days = (Store.data.days || []).concat([dag]).sort();
+        Store.recomputeStreak();
+        updateStreakChip();
+      }
+    }
+    Store.push();
+    current.mode === "ecgrun" ? renderEcgRun() : renderEcgLos();
+  }
+
   /* ---------------- router ---------------- */
   function render() {
     updateStreakChip();
     if (current && !current.done) {
       if (current.mode === "mcq") return renderMcq();
       if (current.mode === "open") return renderOpen();
+      if (current.mode === "ecgrun") return renderEcgRun();
+      if (current.mode === "ecglos") return renderEcgLos();
+      if (current.mode === "ecgklaar") return renderEcgKlaar();
     }
     if (tab === "home") renderHome();
     else if (tab === "library") renderLibrary();
+    else if (tab === "ecg") renderEcg();
     else renderProgress();
   }
 
@@ -8002,6 +10220,33 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
     if (e.target.id === "finishBtn") { finishOpen(); return; }
     var man = e.target.closest("[data-manual]");
     if (man) { manualReveal(man.dataset.manual); return; }
+    var ea = e.target.closest("[data-ecgans]");
+    if (ea && current && (current.mode === "ecgrun" || current.mode === "ecglos")) { ecgBeantwoord(Number(ea.dataset.ecgans)); return; }
+    if (e.target.id === "ecgNext" && current && current.mode === "ecgrun") {
+      if (current.idx + 1 >= ECG_DOEL) { current = { mode: "ecgklaar", set: current.set }; renderEcgKlaar(); }
+      else { current.idx++; current.gekozen = undefined; renderEcgRun(); }
+      scrollTop(); return;
+    }
+    if (e.target.id === "ecgStart") {
+      var set = ecgDailySet();
+      var start = 0;
+      for (var qi = 0; qi < set.ids.length; qi++) { if ((set.done || []).indexOf(set.ids[qi]) === -1) { start = qi; break; } }
+      current = { mode: "ecgrun", set: set, idx: start, gekozen: undefined };
+      renderEcgRun(); scrollTop(); return;
+    }
+    if (e.target.id === "ecgExtra") {
+      var d2 = Store.data; d2.ecgDaily = d2.ecgDaily || {};
+      var dag2 = todayStr();
+      var vorige = (d2.ecgDaily[dag2] && d2.ecgDaily[dag2].ids) || [];
+      var gezien = (d2.ecgDaily[dag2] && d2.ecgDaily[dag2].done) || [];
+      d2.ecgDaily[dag2] = { ids: [], done: gezien.slice(), ok: 0, extra: true, vorige: vorige };
+      var nieuw = ecgDailySet();
+      current = { mode: "ecgrun", set: nieuw, idx: 0, gekozen: undefined };
+      renderEcgRun(); scrollTop(); return;
+    }
+    var eo = e.target.closest("[data-ecgopen]");
+    if (eo) { var ee = ecgById(eo.dataset.ecgopen); if (ee) { current = { mode: "ecglos", ecg: ee, gekozen: undefined }; renderEcgLos(); scrollTop(); } return; }
+
     var sc = e.target.closest("[data-score]");
     if (sc) { saveScore(Number(sc.dataset.score)); return; }
     var disc = e.target.closest("[data-disc]");
