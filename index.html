@@ -41,7 +41,7 @@
     --shadow: 0 1px 2px rgba(16,24,40,.06), 0 1px 3px rgba(16,24,40,.08);
   }
   @media (prefers-color-scheme: dark) {
-    :root {
+    :root:not([data-thema="licht"]) {
       --bg: #11141a;
       --surface: #171b22;
       --surface-2: #1e232b;
@@ -67,6 +67,32 @@
       --shadow: 0 1px 2px rgba(0,0,0,.3);
     }
   }
+  :root[data-thema="donker"] {
+      --bg: #11141a;
+      --surface: #171b22;
+      --surface-2: #1e232b;
+      --line: #2a313b;
+      --line-strong: #3a434f;
+      --text: #e8ebef;
+      --text-2: #a3acb8;
+      --text-3: #78818d;
+      --accent: #2dd4bf;
+      --accent-soft: #10302e;
+      --accent-text: #5eead4;
+      --good: #4ade80;
+      --good-soft: #10281a;
+      --bad: #f87171;
+      --bad-soft: #2a1414;
+      --warn: #fbbf24;
+      --warn-soft: #2a2010;
+      --ecg-bg: #0d0b0a;
+      --ecg-grid-s: #3a211a;
+      --ecg-grid-l: #5c3225;
+      --ecg-trace: #f5f5f5;
+      --ecg-label: #c89b8c;
+      --shadow: 0 1px 2px rgba(0,0,0,.3);
+    }
+
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
@@ -81,6 +107,7 @@
   /* ---------- top bar ---------- */
   header.top {
     position: sticky; top: 0; z-index: 30;
+    padding-top: env(safe-area-inset-top);
     background: color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter: saturate(140%) blur(10px);
     border-bottom: 1px solid var(--line);
@@ -143,6 +170,33 @@
   .offline-dot.ok { background: var(--accent); }
   .offline-dot.busy { background: #d79421; }
   .offline-dot.no { background: var(--text-3); }
+
+
+  /* ---------- kopknoppen en instellingenblad ---------- */
+  .icon-btn {
+    flex: none; width: 38px; height: 38px; border-radius: 10px; cursor: pointer;
+    background: none; border: 0; color: var(--text-2);
+    display: flex; align-items: center; justify-content: center; padding: 0;
+  }
+  .icon-btn[hidden] { display: none; }
+  .icon-btn:hover { background: var(--surface-2, color-mix(in srgb, var(--text) 6%, transparent)); color: var(--text); }
+  .icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .icon-btn svg { width: 21px; height: 21px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .icon-btn svg circle { fill: currentColor; stroke: none; }
+  .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 50; }
+  .sheet {
+    position: fixed; z-index: 51; left: 0; right: 0; bottom: 0;
+    background: var(--surface); border-top: 1px solid var(--line);
+    border-radius: 16px 16px 0 0; padding: 14px 16px calc(18px + env(safe-area-inset-bottom));
+    max-height: 82vh; overflow-y: auto; box-shadow: 0 -8px 30px rgba(0,0,0,.18);
+  }
+  @media (min-width: 640px) {
+    .sheet { left: auto; right: 16px; bottom: auto; top: 62px; width: 340px; border-radius: 14px; border: 1px solid var(--line); }
+  }
+  .sheet h3 { margin: 0 0 10px; font-size: 16px; }
+  .sheet .grp { margin-top: 14px; }
+  .sheet .grp > .lbl { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); margin-bottom: 6px; }
+  .sheet .row { display: flex; gap: 7px; flex-wrap: wrap; }
 
   /* ---------- flashcards ---------- */
   .fc-counts { display: flex; gap: 14px; font-size: 12.5px; font-weight: 650; margin: 12px 0 0; }
@@ -326,12 +380,20 @@
 <body>
 <header class="top">
   <div class="wrap top-inner">
+    <button class="icon-btn" id="backBtn" aria-label="Terug" hidden>
+      <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+    </button>
     <div class="brand">Long Cases <span>· interne</span></div>
     <div class="spacer"></div>
     <div class="streak" id="streakChip" title="Dagen op rij">🔥 <span id="streakNum">0</span></div>
     <div class="sync-dot" id="syncDot" title="Opslag"></div>
+    <button class="icon-btn" id="menuBtn" aria-label="Instellingen" aria-expanded="false">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
+    </button>
   </div>
 </header>
+<div class="sheet-bg" id="sheetBg" hidden></div>
+<div class="sheet" id="sheet" hidden role="dialog" aria-label="Instellingen"></div>
 
 <main class="wrap" id="view"></main>
 
@@ -11518,6 +11580,14 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   var IZCASES = (window.VBN_IZ || []).slice();
   var IZINFO = (window.VBN_IZINFO || []).slice();
   var CARDS = (window.VBN_CARDS || []).slice();
+
+  /* thema zo vroeg mogelijk zetten, vóór de eerste tekening */
+  function zetThema(t) {
+    if (t === "licht" || t === "donker") document.documentElement.setAttribute("data-thema", t);
+    else document.documentElement.removeAttribute("data-thema");
+    try { localStorage.setItem("vbn_thema", t || "systeem"); } catch (e) {}
+  }
+  try { zetThema(localStorage.getItem("vbn_thema")); } catch (e) {}
   var view = document.getElementById("view");
   var DISCIPLINES = [];
   (function () {
@@ -12867,6 +12937,72 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     }
   }
 
+
+  /* ================= KOPBALK: TERUG EN INSTELLINGEN ================= */
+  function kanTerug() { return !!current || tab !== "home"; }
+
+  function updateBack() {
+    var b = document.getElementById("backBtn");
+    if (b) b.hidden = !kanTerug();
+  }
+
+  function terug() {
+    if (current) { current = null; render(); scrollTop(); }
+    else if (tab !== "home") go("home");
+  }
+
+  function sluitBlad() {
+    var sh = document.getElementById("sheet"), bg = document.getElementById("sheetBg");
+    if (sh) sh.hidden = true;
+    if (bg) bg.hidden = true;
+    var mb = document.getElementById("menuBtn");
+    if (mb) mb.setAttribute("aria-expanded", "false");
+  }
+
+  function openBlad() {
+    var sh = document.getElementById("sheet"), bg = document.getElementById("sheetBg");
+    if (!sh) return;
+    var thema = "systeem";
+    try { thema = localStorage.getItem("vbn_thema") || "systeem"; } catch (e) {}
+    var h = "<h3>Instellingen</h3>";
+
+    h += '<div class="grp"><div class="lbl">Thema</div><div class="row">' +
+      [["systeem", "Systeem"], ["licht", "Licht"], ["donker", "Donker"]].map(function (t) {
+        return '<button class="btn ' + (thema === t[0] ? "" : "ghost") + ' sm" data-thema="' + t[0] + '">' + t[1] + "</button>";
+      }).join("") + "</div></div>";
+
+    h += '<div class="grp"><div class="lbl">Nieuwe flashcards per dag</div><div class="row">' +
+      [10, 20, 50, 100].map(function (n) {
+        return '<button class="btn ' + (srsLimiet() === n ? "" : "ghost") + ' sm" data-fclim="' + n + '">' + n + "</button>";
+      }).join("") + "</div></div>";
+
+    var o = OFFLINE;
+    var otxt = o.staat === "klaar" ? "Volledig offline beschikbaar."
+      : o.staat === "bestand" ? "Los bestand: alles zit erin."
+      : o.staat === "nvt" ? "Deze weergave bewaart niets offline."
+      : o.staat === "deels" ? ("Gedeeltelijk offline: " + o.ok + " van " + o.totaal + ".")
+      : "Offline klaarzetten loopt.";
+    h += '<div class="grp"><div class="lbl">Offline</div><p class="small" style="margin:0 0 8px">' + esc(otxt) + "</p>" +
+      (o.staat === "klaar" || o.staat === "bestand" || o.staat === "nvt" ? "" :
+        '<div class="row"><button class="btn ghost sm" id="offNu">Nu klaarzetten</button></div>') + "</div>";
+
+    h += '<div class="grp"><div class="lbl">In de app</div><p class="small" style="margin:0">' +
+      CASES.length + " long cases · " + ECGS.length + " ECG's · " + IZCASES.length + " IZ-casussen · " +
+      IZINFO.length + " naslagkaarten · " + CARDS.length + " flashcards</p></div>";
+
+    h += '<div class="grp"><div class="lbl">Voortgang</div><div class="row">' +
+      '<button class="btn ghost sm" id="wisVoortgang">Voortgang wissen</button></div>' +
+      '<p class="tiny muted" style="margin:8px 0 0">Wist je reeks, scores en de planning van de flashcards op dit toestel. De casussen zelf blijven.</p></div>';
+
+    h += '<div class="grp"><div class="row"><button class="btn block" id="bladDicht">Sluiten</button></div></div>';
+
+    sh.innerHTML = h;
+    sh.hidden = false;
+    if (bg) bg.hidden = false;
+    var mb = document.getElementById("menuBtn");
+    if (mb) mb.setAttribute("aria-expanded", "true");
+  }
+
   /* ---------------- router ---------------- */
   function render() {
     updateStreakChip();
@@ -12885,6 +13021,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     else if (tab === "iz") renderIz();
     else if (tab === "cards") renderCards();
     else renderProgress();
+    updateBack();
   }
 
   function go(t) {
@@ -12892,14 +13029,47 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     document.querySelectorAll(".tabs button").forEach(function (b) {
       b.classList.toggle("active", b.dataset.tab === t);
     });
-    render(); scrollTop();
+    render(); scrollTop(); updateBack();
   }
 
   document.querySelectorAll(".tabs button").forEach(function (b) {
     b.addEventListener("click", function () { go(b.dataset.tab); });
   });
 
+  (function () {
+    var bb = document.getElementById("backBtn");
+    if (bb) bb.addEventListener("click", function () { terug(); });
+    var mb = document.getElementById("menuBtn");
+    if (mb) mb.addEventListener("click", function () {
+      var sh = document.getElementById("sheet");
+      if (sh && !sh.hidden) sluitBlad(); else openBlad();
+    });
+    var bg = document.getElementById("sheetBg");
+    if (bg) bg.addEventListener("click", sluitBlad);
+    document.addEventListener("keydown", function (e) { if (e.key === "Escape") sluitBlad(); });
+    // terugveeg en de hardwareknop gedragen zich als de terugknop in de app
+    function duw() { try { history.pushState({ vbn: 1 }, ""); } catch (e) {} }
+    duw();
+    window.addEventListener("popstate", function () {
+      var sh = document.getElementById("sheet");
+      if (sh && !sh.hidden) { sluitBlad(); duw(); return; }
+      if (kanTerug()) { terug(); duw(); }
+    });
+  })();
+
   document.addEventListener("click", function (e) {
+    if (e.target.id === "bladDicht") { sluitBlad(); return; }
+    var th = e.target.closest("[data-thema]");
+    if (th) { zetThema(th.dataset.thema); Store.data.thema = th.dataset.thema; Store.push(); openBlad(); return; }
+    if (e.target.id === "wisVoortgang") {
+      if (confirm("Voortgang wissen? Je reeks, scores en de planning van de flashcards verdwijnen van dit toestel.")) {
+        Store.data.days = []; Store.data.stats = {}; Store.data.attempts = [];
+        Store.data.srs = {}; Store.data.srsTeller = {}; Store.data.ecgStats = {}; Store.data.ecgDaily = {};
+        Store.data.streak = 0; Store.data.dailyPick = null;
+        Store.push(); sluitBlad(); updateStreakChip(); go("home");
+      }
+      return;
+    }
     var t = e.target.closest("[data-tab-go]");
     if (t) return go(t.dataset.tabGo);
 
@@ -12968,11 +13138,20 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     if (e.target.id === "izShuffle") { renderIz(); scrollTop(); return; }
     if (e.target.id === "offNu") {
       e.target.disabled = true; e.target.textContent = "Bezig…";
-      offlineVraag("precache", function () { if (tab === "home" && !current) render(); });
+      offlineVraag("precache", function () {
+        var sh = document.getElementById("sheet");
+        if (sh && !sh.hidden) openBlad();
+        if (tab === "home" && !current) render();
+      });
       return;
     }
     var fl = e.target.closest("[data-fclim]");
-    if (fl) { Store.data.srsLimiet = Number(fl.dataset.fclim); Store.push(); renderCards(); return; }
+    if (fl) {
+      Store.data.srsLimiet = Number(fl.dataset.fclim); Store.push();
+      var sh = document.getElementById("sheet");
+      if (sh && !sh.hidden) openBlad(); else renderCards();
+      return;
+    }
 
     var ii = e.target.closest("[data-izinfo]");
     if (ii) {
