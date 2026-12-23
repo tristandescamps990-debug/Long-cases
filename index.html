@@ -136,6 +136,14 @@
   .card ul.small li { margin-bottom: 5px; }
 
 
+
+  .offline-card { padding: 11px 13px; }
+  .offline-row { display: flex; align-items: center; gap: 9px; }
+  .offline-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .offline-dot.ok { background: var(--accent); }
+  .offline-dot.busy { background: #d79421; }
+  .offline-dot.no { background: var(--text-3); }
+
   /* ---------- flashcards ---------- */
   .fc-counts { display: flex; gap: 14px; font-size: 12.5px; font-weight: 650; margin: 12px 0 0; }
   .fc-counts .fc-n { color: var(--accent-text); }
@@ -7485,250 +7493,6 @@ window.VBN_CASES = (window.VBN_CASES || []).concat([
     "ESPEN guideline on clinical nutrition and hydration in geriatrics, Clinical Nutrition 2022.",
     "O'Mahony D, et al. STOPP/START criteria version 3, European Geriatric Medicine 2023; en de World guidelines for falls prevention, Age and Ageing 2022."
   ]
-},
-
-{
-  id: "neu-01",
-  discipline: "Neurologie",
-  title: "Vrouw van 68 met plots krachtverlies rechts en spraakstoornis",
-  oneLiner: "Een uur geleden plots hangende mondhoek, zwakke rechterarm en moeilijk spreken.",
-  difficulty: 3,
-  tags: ["beroerte", "trombolyse", "tijdskritisch"],
-  setting: "Spoedgevallen. De ziekenwagen meldt een mogelijke beroerte aan.",
-  presentatie: "Een 68-jarige vrouw kreeg een uur geleden, tijdens het ontbijt, plots een hangende mondhoek, krachtverlies in de rechterarm en moeite met spreken. Haar partner zag het gebeuren.",
-  vitals: { RR: "186/98 mmHg", HF: "88/min onregelmatig", AF: "18/min", "SpO₂": "96% (kamerlucht)", "T°": "36,9 °C", Glycemie: "138 mg/dL" },
-  dossier: {
-    anamnese: [
-      { q: "Tijdstip", a: "Exact gezien door de partner om 08.10 uur; nu 09.15 uur. Daarvoor volledig normaal." },
-      { q: "Klachten", a: "Krachtverlies rechterarm en -been, hangende mondhoek rechts, moeite met het vinden van woorden. Geen hoofdpijn, geen braken, geen insult." },
-      { q: "Voorgeschiedenis", a: "Arteriële hypertensie, dyslipidemie, type 2 diabetes. Voorkamerfibrillatie, vastgesteld vorig jaar." },
-      { q: "Medicatie", a: "Metformine, amlodipine, atorvastatine. Kreeg een DOAC voorgeschreven maar stopte die zelf drie maanden geleden wegens 'bloedneuzen'." },
-      { q: "Bloedingsrisico", a: "Geen recente chirurgie, geen trauma, geen gekende bloedingsstoornis, geen recente bloeding." },
-      { q: "Functionele status vooraf", a: "Volledig zelfstandig, deed zelf boodschappen en huishouden." }
-    ],
-    klinisch: "Alerte vrouw die opdrachten begrijpt maar moeizaam en hortend spreekt met woordvindingsproblemen. Centrale aangezichtsverlamming rechts. Kracht rechterarm 2/5, rechterbeen 4/5, links normaal. Verminderd gevoel rechts. Blikdeviatie naar links. Geen nekstijfheid. Pols onregelmatig onregelmatig. Geen souffle over de carotiden. Slikfunctie nog niet getest — niets per os.",
-    labo: [
-      { panel: "Spoedlabo", rows: [
-        ["Glycemie", "138 mg/dL", "70–110", "H"],
-        ["Trombocyten", "232 ×10⁹/L", "150–400"],
-        ["INR", "1,1", "0,9–1,2"],
-        ["aPTT", "30 s", "25–35"],
-        ["Creatinine", "1,08 mg/dL", "0,50–1,00", "H"],
-        ["Hb", "13,2 g/dL", "12,0–16,0"],
-        ["Troponine T (hs)", "16 ng/L", "< 14", "H"],
-        ["CRP", "6 mg/L", "< 5", "H"]
-      ]}
-    ],
-    ecg: { spec: { rate: 88, rhythm: "af" }, verslag: "Voorkamerfibrillatie met gemiddelde kamerrespons rond 88/min; geen acute ST-afwijkingen." },
-    beeldvorming: [
-      { naam: "CT hersenen zonder contrast", bevinding: "Geen bloeding. Vroege ischemische veranderingen in het stroomgebied van de linker arteria cerebri media, beperkt van omvang." },
-      { naam: "CT-angiografie", bevinding: "Occlusie van het M1-segment van de linker arteria cerebri media; goede collateralen." },
-      { naam: "CT-perfusie", bevinding: "Kleine kern met uitgebreide penumbra — gunstige verhouding voor reperfusie." },
-      { naam: "Echocardiografie (later)", bevinding: "Gedilateerde linkervoorkamer, geen trombus zichtbaar, bewaarde ejectiefractie." }
-    ],
-    verloop: "Zij krijgt intraveneuze trombolyse en wordt onmiddellijk doorgestuurd voor mechanische trombectomie, die het vat heropent. In de volgende dagen verbetert de kracht in de arm aanzienlijk en wordt de afasie milder.",
-    diagnose: "Acuut ischemisch herseninfarct in het stroomgebied van de linker arteria cerebri media door een occlusie van een groot vat, cardio-embolisch bij onbehandelde voorkamerfibrillatie."
-  },
-  mcq: [
-    { stem: "Wat is de absolute prioriteit bij aankomst?",
-      options: [
-        { t: "Onmiddellijk een CT van de hersenen om bloeding uit te sluiten, met gelijktijdige bepaling van glycemie, de exacte starttijd en de bloedingsrisico's — alles parallel, niet na elkaar", c: true, why: "Tijd is hersenweefsel: elke minuut telt miljoenen neuronen. Het stroke-team werkt parallel: anamnese, klinische score, labo, infuus en beeldvorming lopen tegelijk, met als doel een zo kort mogelijke deur-tot-naaldtijd." },
-        { t: "Eerst een MRI afwachten", c: false, why: "Als die niet onmiddellijk beschikbaar is, vertraagt ze de behandeling; CT volstaat om bloeding uit te sluiten." },
-        { t: "Eerst de bloeddruk normaliseren", c: false, why: "Bij ischemie wordt de bloeddruk slechts beperkt verlaagd, en alleen boven bepaalde drempels; te sterke daling verergert de ischemie." },
-        { t: "Eerst aspirine geven", c: false, why: "Aspirine mag niet vóór uitsluiting van bloeding en wordt uitgesteld bij trombolyse." }
-      ],
-      teaching: "Parallelle werking: starttijd, glycemie, CT, labo, score. Doel: minimale deur-tot-naaldtijd." },
-    { stem: "Zij is binnen het tijdsvenster, zonder bloeding op CT. Wat is het beleid?",
-      show: ["beeld:0", "beeld:1"],
-      options: [
-        { t: "Intraveneuze trombolyse indien geen contra-indicatie, én onmiddellijke doorverwijzing voor mechanische trombectomie wegens de occlusie van een groot vat", c: true, why: "Trombolyse en trombectomie zijn complementair: bij een proximale occlusie is trombolyse alleen vaak onvoldoende om het vat te heropenen. De patiënt moet zonder uitstel naar een centrum dat trombectomie uitvoert." },
-        { t: "Alleen aspirine en observatie", c: false, why: "Dat ontneemt haar de meest effectieve behandeling." },
-        { t: "Alleen trombolyse zonder verdere beeldvorming van de vaten", c: false, why: "Dan mis je de indicatie voor trombectomie." },
-        { t: "Wachten tot de volgende ochtend voor trombectomie", c: false, why: "Het effect daalt snel met de tijd." }
-      ],
-      teaching: "Vaatbeeldvorming bij elke verdachte beroerte binnen het venster: occlusie van een groot vat ⇒ trombectomie, bovenop trombolyse waar die mag." },
-    { stem: "Welke contra-indicaties voor trombolyse overloop je?",
-      show: ["anamnese", "labo"],
-      options: [
-        { t: "Intracraniële bloeding, recente grote chirurgie of trauma, actieve bloeding, bepaalde stollingsstoornissen of antistolling, zeer hoge onbeheersbare bloeddruk, en hypoglycemie of andere nabootsers als verklaring", c: true, why: "Haar DOAC is drie maanden gestopt, dus die vormt geen beletsel. Hypoglycemie moet altijd uitgesloten worden: ze kan een beroerte perfect nabootsen en is onmiddellijk behandelbaar." },
-        { t: "Leeftijd boven 65 jaar is een contra-indicatie", c: false, why: "Leeftijd op zich is geen contra-indicatie." },
-        { t: "Voorkamerfibrillatie is een contra-indicatie", c: false, why: "Integendeel: die verklaart vaak de oorzaak." },
-        { t: "Diabetes is een contra-indicatie", c: false, why: "Niet op zich." }
-      ],
-      teaching: "Check glycemie altijd. Recent DOAC-gebruik is wel een belangrijk aandachtspunt; trombectomie blijft dan vaak mogelijk." },
-    { stem: "Hoe ga je om met haar bloeddruk van 186/98 mmHg?",
-      options: [
-        { t: "Bij trombolyse wordt de bloeddruk onder een vastgelegde drempel gebracht en gehouden; zonder reperfusiebehandeling wordt permissieve hypertensie aanvaard en pas boven veel hogere waarden voorzichtig verlaagd", c: true, why: "De penumbra is afhankelijk van de perfusiedruk, want de autoregulatie is uitgevallen. Te sterke daling vergroot het infarct; bij trombolyse is strakke controle echter nodig om bloedingsrisico te beperken." },
-        { t: "Meteen normaliseren naar 120/80 mmHg", c: false, why: "Dat verergert de ischemie." },
-        { t: "Niets doen, ongeacht de behandeling", c: false, why: "Bij trombolyse gelden wel degelijk grenzen." },
-        { t: "Sublinguale nifedipine geven", c: false, why: "Onvoorspelbare, bruuske daling; verlaten." }
-      ],
-      teaching: "Permissieve hypertensie zonder reperfusie; strikte controle bij trombolyse. Daal gecontroleerd en met kortwerkende intraveneuze middelen." },
-    { stem: "Wat hoort bij de zorg in de eerste dagen?",
-      options: [
-        { t: "Opname op een stroke-unit met bewaking van neurologische toestand, slikscreening vóór de eerste inname per os, glycemie- en temperatuurcontrole, vroege mobilisatie en revalidatie, en bepaling van de oorzaak", c: true, why: "Opname op een gespecialiseerde stroke-unit verbetert op zich de uitkomst. Een slikscreening vóór eten of drinken voorkomt aspiratiepneumonie, een van de belangrijkste complicaties." },
-        { t: "Bedrust gedurende een week", c: false, why: "Vroege mobilisatie binnen veilige grenzen is beter; langdurige bedrust geeft complicaties." },
-        { t: "Meteen antistolling in volle dosis", c: false, why: "De timing van (her)start van antistolling na een cardio-embolisch infarct hangt af van de infarctgrootte en het bloedingsrisico." },
-        { t: "Niets per os zonder verdere evaluatie gedurende een week", c: false, why: "Slikken wordt zo snel mogelijk gescreend en bij goed resultaat hervat." }
-      ],
-      teaching: "Stroke-unit, slikscreening, glycemie en temperatuur normaal houden, vroege revalidatie, en etiologische uitwerking." }
-  ],
-  extra: [
-    { q: "Welke nabootsers van een beroerte ken je?", a: "Hypoglycemie, epileptisch insult met postictale verlamming, migraine met aura, functionele neurologische stoornis, infectie die een oude uitval doet terugkeren, hersentumor of subduraal hematoom, en perifere uitval zoals een aangezichtsverlamming. De anamnese met exacte starttijd en het beloop zijn doorslaggevend; bij twijfel binnen het venster weegt het voordeel van snelle behandeling vaak zwaarder dan het risico." },
-    { q: "Hoe bepaal je de oorzaak na een infarct?", a: "Beeldvorming van de hals- en hersenvaten, ritmebewaking om voorkamerfibrillatie op te sporen — zo nodig langdurig — echocardiografie, en labo met lipiden en glycemie. Bij jonge patiënten komen daar dissectie, een open foramen ovale, trombofilie, antifosfolipidensyndroom en zeldzamere oorzaken bij." },
-    { q: "Wat is secundaire preventie na een cardio-embolisch infarct?", a: "Orale antistolling, bij niet-valvulaire voorkamerfibrillatie bij voorkeur een DOAC, met een starttijdstip dat afhangt van de infarctgrootte. Daarnaast bloeddrukcontrole, een hoge dosis statine met een laag LDL-streefdoel, goede glykemische regeling, rookstop en leefstijladvies, en revalidatie. Belangrijk is het gesprek over therapietrouw: zij stopte haar antistolling zelf, en dat is precies wat opnieuw moet vermeden worden." },
-    { q: "Wanneer denk je aan een hersenbloeding in plaats van een infarct?", a: "Klinisch is het onderscheid onbetrouwbaar, maar hoofdpijn, braken, snel dalend bewustzijn, zeer hoge bloeddruk en antistollingsgebruik maken bloeding waarschijnlijker. Alleen beeldvorming beslist — daarom is de CT de eerste stap vóór elke behandeling. Bij bloeding onder antistolling is onmiddellijke omkering van het antistollingseffect aangewezen." }
-  ],
-  ideaal: { stappen: [
-      "Bepaal de exacte starttijd of het laatste moment dat de patiënt normaal was.",
-      "Meet de glycemie en sluit hypoglycemie uit.",
-      "Breng het team samen en werk parallel: klinische score, labo, infuus, beeldvorming.",
-      "CT hersenen om bloeding uit te sluiten, met CT-angiografie om een occlusie van een groot vat op te sporen.",
-      "Beoordeel de contra-indicaties en geef trombolyse waar het mag.",
-      "Verwijs onmiddellijk voor trombectomie bij een proximale occlusie.",
-      "Beheer de bloeddruk volgens het gekozen behandelpad.",
-      "Neem op op een stroke-unit: slikscreening, glycemie, temperatuur, vroege mobilisatie.",
-      "Werk de oorzaak uit en start secundaire preventie, met aandacht voor therapietrouw en revalidatie."
-    ],
-    valkuilen: [
-      "De glycemie niet meten.",
-      "De starttijd niet nauwkeurig vastleggen.",
-      "Geen vaatbeeldvorming doen en een trombectomie-indicatie missen.",
-      "De bloeddruk te agressief verlagen zonder reperfusiebehandeling.",
-      "Eten of drinken geven vóór de slikscreening.",
-      "De patiënt ontslaan zonder de oorzaak te kennen of zonder plan voor therapietrouw."
-    ] },
-  bronnen: [
-    "ESO Guidelines on intravenous thrombolysis for acute ischaemic stroke, European Stroke Journal 2021; en ESO/ESMINT Guidelines on mechanical thrombectomy.",
-    "ESO Guideline on blood pressure management in acute ischaemic stroke and intracerebral haemorrhage.",
-    "ESC Guidelines for the management of atrial fibrillation (AF-CARE), European Heart Journal 2024 (antistolling en secundaire preventie)."
-  ]
-},
-
-{
-  id: "neu-02",
-  discipline: "Neurologie",
-  title: "Man van 44 met opstijgende zwakte in de benen sinds vier dagen",
-  oneLiner: "Na een darminfectie progressieve, symmetrische zwakte met areflexie; nu ook de armen.",
-  difficulty: 3,
-  tags: ["Guillain-Barré", "neuromusculair", "ademhalingsfalen"],
-  setting: "Spoedgevallen, verwezen door de huisarts wegens toenemende zwakte.",
-  presentatie: "Een 44-jarige man heeft sinds vier dagen toenemende zwakte in beide benen, die begon in de voeten en opstijgt. Sinds vandaag zijn ook zijn handen zwak. Hij heeft tintelingen in handen en voeten.",
-  vitals: { RR: "148/88 mmHg (wisselend)", HF: "104/min, wisselend", AF: "20/min", "SpO₂": "97% (kamerlucht)", "T°": "36,8 °C" },
-  dossier: {
-    anamnese: [
-      { q: "Beloop", a: "Begon vier dagen geleden met tintelingen en zwakte in de voeten, in enkele dagen opstijgend naar de dijen en nu de handen. Symmetrisch. Geen pijn in de rug, wel diffuse spierpijn." },
-      { q: "Voorafgaande infectie", a: "Twee weken geleden enkele dagen waterige, later bloederige diarree met koorts, die vanzelf overging." },
-      { q: "Ademhaling en slikken", a: "Voelt zich sneller buiten adem bij praten; kan nog goed slikken, geen verslikken, geen dubbelzien." },
-      { q: "Blaas en darm", a: "Geen retentie, geen incontinentie." },
-      { q: "Voorgeschiedenis", a: "Blanco. Geen recente vaccinatie, geen nieuwe medicatie, geen alcoholprobleem, geen bekende diabetes." },
-      { q: "Reizen en toxines", a: "Geen reizen, geen blootstelling aan zware metalen of oplosmiddelen, geen tekenbeet." }
-    ],
-    klinisch: "Alerte, bezorgde man. Symmetrische zwakte: benen proximaal 3/5 en distaal 3/5, armen 4/5, met verminderde fijne handmotoriek. Peesreflexen afwezig aan knieën en enkels, zeer zwak aan de armen. Voetzoolreflexen in flexie. Sensibiliteit: tintelingen met licht verminderde vibratiezin distaal; geen duidelijk sensibel niveau op de romp. Geen aangezichtszwakte vandaag. Buikademhaling zwak, kan tot 12 tellen in één adem. Blaas niet palpabel.",
-    labo: [
-      { panel: "Bloed", rows: [
-        ["Leukocyten", "9,4 ×10⁹/L", "4,0–10,0"],
-        ["CRP", "12 mg/L", "< 5", "H"],
-        ["Creatinekinase", "180 U/L", "< 190"],
-        ["Natrium", "133 mmol/L", "135–145", "L"],
-        ["Kalium", "4,0 mmol/L", "3,5–5,1"],
-        ["Glucose", "98 mg/dL", "70–110"],
-        ["HbA1c", "5,4 %", "< 5,7"],
-        ["Vitamine B12", "Normaal", "> 200"],
-        ["Campylobacter-serologie", "Positief", "negatief", "H"],
-        ["Hiv-test", "Negatief", "negatief"]
-      ]},
-      { panel: "Lumbaalpunctie en functie", rows: [
-        ["Liquor eiwit", "0,92 g/L", "0,15–0,45", "H"],
-        ["Liquor celtelling", "3 cellen/mm³", "< 5"],
-        ["Liquor glucose", "Normaal", "—"],
-        ["Vitale capaciteit", "1,9 L (ongeveer 24 mL/kg)", "> 30 mL/kg", "L"],
-        ["Maximale inspiratoire druk", "Verminderd", "—", "L"]
-      ]}
-    ],
-    ecg: { spec: { rate: 104, rhythm: "sinus" }, verslag: "Sinustachycardie met wisselende frequentie — let op autonome instabiliteit." },
-    beeldvorming: [
-      { naam: "MRI wervelzuil met contrast", bevinding: "Geen myelumcompressie, geen myelitis; aankleuring van de cauda-equinawortels — verenigbaar met polyradiculoneuropathie." },
-      { naam: "Elektromyografie en zenuwgeleiding", bevinding: "Verlengde distale latenties, verlengde F-golven en geleidingsblokkade — demyeliniserend patroon." }
-    ],
-    verloop: "Zijn vitale capaciteit daalt verder tot 1,4 L met toenemende kortademigheid; hij wordt overgebracht naar intensieve zorg en krijgt intraveneuze immunoglobulinen. Na enkele dagen stabiliseert de kracht en begint het herstel.",
-    diagnose: "Guillain-Barré-syndroom, demyeliniserende vorm, na een Campylobacter-enteritis, met dreigend respiratoir falen en autonome instabiliteit."
-  },
-  mcq: [
-    { stem: "Welke bevindingen maken Guillain-Barré waarschijnlijk?",
-      show: ["klinisch"],
-      options: [
-        { t: "Snel progressieve, symmetrische, overwegend opstijgende zwakte met afwezige of sterk verminderde peesreflexen, met relatief beperkte sensibele uitval, vaak na een infectie", c: true, why: "Areflexie bij progressieve zwakte is het kernkenmerk. De voorafgaande infectie — hier Campylobacter — komt bij een groot deel van de patiënten voor en kan ook met een ernstiger axonale vorm samengaan." },
-        { t: "Asymmetrische zwakte met levendige reflexen", c: false, why: "Dat wijst op een centrale oorzaak." },
-        { t: "Een duidelijk sensibel niveau op de romp", c: false, why: "Dat pleit voor myelumcompressie of myelitis en vraagt dringende beeldvorming." },
-        { t: "Alleen distale tintelingen zonder krachtverlies", c: false, why: "Dat past eerder bij een gewone polyneuropathie." }
-      ],
-      teaching: "Progressieve symmetrische zwakte + areflexie = Guillain-Barré tot het tegendeel bewezen is. Een sensibel niveau of sfincterstoornis ⇒ eerst het myelum beeldvormen." },
-    { stem: "Welk onderzoek is het meest tijdskritisch bij deze patiënt?",
-      show: ["labo:1"],
-      options: [
-        { t: "Herhaalde meting van de ademhalingsfunctie, in de eerste plaats de vitale capaciteit, want respiratoir falen is de belangrijkste doodsoorzaak", c: true, why: "De saturatie blijft lang normaal en daalt pas laat: wachten daarop is gevaarlijk. Een dalende vitale capaciteit, zwakke hoest, moeite om in één adem te tellen en nekflexiezwakte voorspellen de nood aan beademing." },
-        { t: "De lumbaalpunctie", c: false, why: "Nuttig ter ondersteuning, maar het eiwit kan in de eerste week nog normaal zijn en de uitslag verandert de acute bewaking niet." },
-        { t: "De elektromyografie", c: false, why: "Bevestigt het type maar is niet tijdskritisch." },
-        { t: "Een CT van de hersenen", c: false, why: "Niet aangewezen bij dit beeld." }
-      ],
-      teaching: "Meet herhaald de vitale capaciteit; vertrouw niet op de saturatie. Nekflexiezwakte en een zwakke hoest zijn alarmsignalen." },
-    { stem: "Wat toont de lumbaalpunctie typisch en wanneer?",
-      options: [
-        { t: "Verhoogd eiwit met normale celtelling — albuminocytologische dissociatie — die vaak pas na één tot twee weken duidelijk wordt", c: true, why: "Een normale eiwitwaarde in de eerste dagen sluit de diagnose dus niet uit. Een verhoogde celtelling moet juist doen denken aan andere oorzaken, zoals een infectie met hiv, Lyme, cytomegalovirus of een maligne infiltratie." },
-        { t: "Verhoogde celtelling met laag glucose", c: false, why: "Dat past bij bacteriële meningitis." },
-        { t: "Normaal eiwit met hoge celtelling", c: false, why: "Dan moet je andere diagnoses overwegen." },
-        { t: "Bloederige liquor", c: false, why: "Past bij een bloeding of bij een traumatische punctie." }
-      ],
-      teaching: "Albuminocytologische dissociatie, vaak pas na 1–2 weken. Verhoogde cellen ⇒ zoek een alternatieve oorzaak." },
-    { stem: "Wat is de behandeling?",
-      options: [
-        { t: "Intraveneuze immunoglobulinen of plasmaferese — gelijkwaardig in effect — bij patiënten die niet zelfstandig kunnen stappen of snel achteruitgaan; corticosteroïden zijn niet werkzaam", c: true, why: "Beide behandelingen versnellen het herstel wanneer ze vroeg gestart worden. Ze combineren heeft geen meerwaarde. Corticosteroïden, die bij veel auto-immune aandoeningen helpen, werken hier niet en worden afgeraden." },
-        { t: "Hoge dosis corticosteroïden", c: false, why: "Niet werkzaam bij deze aandoening." },
-        { t: "Alleen fysiotherapie", c: false, why: "Essentieel in het herstel, maar onvoldoende in de acute fase bij progressieve zwakte." },
-        { t: "Antibiotica tegen de doorgemaakte darminfectie", c: false, why: "De infectie is voorbij; antibiotica veranderen het beloop van het syndroom niet." }
-      ],
-      teaching: "Immunoglobulinen of plasmaferese, niet beide; geen corticosteroïden. Start vroeg bij verlies van zelfstandig stappen of snelle progressie." },
-    { stem: "Welke complicatie veroorzaakt zijn wisselende bloeddruk en hartfrequentie?",
-      show: ["ecg"],
-      options: [
-        { t: "Autonome disfunctie, met schommelende bloeddruk, ritmestoornissen waaronder gevaarlijke bradycardieën, en darm- en blaasstoornissen — een reden voor bewaking", c: true, why: "Autonome instabiliteit is een belangrijke doodsoorzaak. Ze maakt patiënten bovendien overgevoelig voor bloeddrukverlagende medicatie en voor manipulaties zoals uitzuigen, wat een vagale bradycardie kan uitlokken." },
-        { t: "Angst", c: false, why: "Angst speelt zeker mee, maar mag de autonome stoornis niet maskeren." },
-        { t: "Koorts", c: false, why: "Hij heeft geen koorts." },
-        { t: "Pijn alleen", c: false, why: "Pijn komt veel voor bij deze aandoening maar verklaart de schommelingen niet volledig." }
-      ],
-      teaching: "Bewaak ritme en bloeddruk; wees voorzichtig met antihypertensiva en anticipeer vagale reacties." }
-  ],
-  extra: [
-    { q: "Welke differentiaaldiagnose overloop je bij acute slappe zwakte?", a: "Myelumcompressie of transverse myelitis (zoek een sensibel niveau en sfincterstoornissen), myasthenia gravis met een crisis (fluctuerende zwakte, oogspieren, geen sensibele klachten), botulisme (dalende zwakte, pupillen, droge mond), tekenparalyse, elektrolytstoornissen zoals ernstige hypokaliëmie, periodieke paralyse, rhabdomyolyse en acute myositis, en zeldzamer porfyrie of intoxicaties." },
-    { q: "Welke varianten van het syndroom bestaan er?", a: "De klassieke demyeliniserende vorm, de axonale vormen die vaker na Campylobacter optreden en een trager herstel kennen, het syndroom van Miller Fisher met oogbewegingsstoornissen, ataxie en areflexie, en vormen met vooral aangezichts- of keelspieraantasting. Antiganglioside-antistoffen kunnen bepaalde varianten ondersteunen, maar de diagnose blijft in de eerste plaats klinisch." },
-    { q: "Wat is de prognose?", a: "De meerderheid herstelt goed, maar het duurt vaak maanden; een aanzienlijk deel houdt restklachten zoals vermoeidheid, pijn of distale zwakte. Een deel heeft tijdelijk beademing nodig. Ongunstige factoren zijn hoge leeftijd, snelle progressie, ernstige zwakte bij opname, voorafgaande diarree en axonale schade op het elektrofysiologisch onderzoek." },
-    { q: "Welke ondersteunende zorg is essentieel?", a: "Tromboseprofylaxe wegens immobiliteit, pijnbestrijding — neuropathische pijn komt veel voor en reageert slecht op gewone pijnstillers —, preventie van decubitus en contracturen, slikbeoordeling, darm- en blaaszorg, vroege revalidatie, en psychologische ondersteuning: patiënten zijn bij volle bewustzijn terwijl ze verlammen, wat bijzonder beangstigend is." }
-  ],
-  ideaal: { stappen: [
-      "Herken het patroon: progressieve symmetrische zwakte met areflexie, vaak na een infectie.",
-      "Sluit myelumcompressie uit bij een sensibel niveau, sfincterstoornissen of asymmetrie — MRI dringend.",
-      "Meet onmiddellijk en herhaald de ademhalingsfunctie, in de eerste plaats de vitale capaciteit.",
-      "Doe een lumbaalpunctie ter ondersteuning en elektrofysiologisch onderzoek voor het type.",
-      "Neem op met bewaking van ritme en bloeddruk wegens autonome instabiliteit.",
-      "Start immunoglobulinen of plasmaferese bij verlies van zelfstandig stappen of snelle progressie; geen corticosteroïden.",
-      "Anticipeer op beademing: betrek intensieve zorg vóór de patiënt in nood komt.",
-      "Zorg voor tromboseprofylaxe, pijnbestrijding, decubituspreventie en vroege revalidatie.",
-      "Informeer de patiënt eerlijk over beloop en prognose en voorzie psychologische ondersteuning."
-    ],
-    valkuilen: [
-      "Vertrouwen op de saturatie in plaats van de vitale capaciteit te meten.",
-      "Een normale liquor in de eerste dagen als uitsluiting beschouwen.",
-      "Corticosteroïden geven.",
-      "Immunoglobulinen én plasmaferese combineren zonder meerwaarde.",
-      "Myelumcompressie niet uitsluiten bij een sensibel niveau.",
-      "Neuropathische pijn onderbehandelen."
-    ] },
-  bronnen: [
-    "Leonhard SE, et al. Diagnosis and management of Guillain-Barré syndrome in ten steps. Nature Reviews Neurology 2019.",
-    "EAN/PNS Guideline on diagnosis and treatment of Guillain-Barré syndrome, European Journal of Neurology / Journal of the Peripheral Nervous System 2023.",
-    "Willison HJ, Jacobs BC, van Doorn PA. Guillain-Barré syndrome (Seminar). The Lancet 2016."
-  ]
 }
 
 ]);
@@ -11665,25 +11429,16 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 { id: "k-ger-17", vak: "Geriatrie", tag: "Hypertensie", v: "Hoe behandel je hypertensie bij een kwetsbare oudere?", a: "Behandelen loont ook op hoge leeftijd, maar met aandacht voor orthostase, vallen, nierfunctie en polyfarmacie. Meet staand én liggend, titreer traag, en gebruik het ALARA-principe: zo laag als redelijk haalbaar, niet een getal forceren.", br: "ESC 2024 bloeddruk en hypertensie" },
 { id: "k-ger-18", vak: "Geriatrie", tag: "Immobiliteit", v: "Wat zijn de gevolgen van bedrust bij ouderen?", a: "Spier- en krachtverlies binnen dagen, decubitus, trombose, pneumonie, constipatie, delier, functieverlies en langer verblijf. Vroege mobilisatie is een actieve behandeling: elke dag bed is een dag revalidatie die je later moet inhalen.", br: "ESPEN/EuGMS; hospital-associated deconditioning" },
 
-/* ---------------- NEUROLOGIE ---------------- */
-{ id: "k-neu-01", vak: "Neurologie", tag: "Beroerte", v: "Wat zijn de tijdsvensters voor reperfusie bij een herseninfarct?", a: "Intraveneuze trombolyse tot 4,5 uur na het begin (of op geleide van beeldvorming bij onbekend begin of wake-up stroke), en endovasculaire trombectomie tot 6 uur, en bij geselecteerde patiënten met perfusiebeeldvorming tot 24 uur.", br: "ESO richtlijnen acuut herseninfarct" },
-{ id: "k-neu-02", vak: "Neurologie", tag: "Beroerte", v: "Wat doe je met de bloeddruk bij een acuut herseninfarct?", a: "Vóór trombolyse verlagen tot onder 185/110 mmHg en die waarde 24 uur aanhouden. Zonder reperfusiebehandeling is permissieve hypertensie de regel: pas ingrijpen boven ongeveer 220/120 mmHg, omdat de penumbra drukafhankelijk is.", br: "ESO bloeddruk bij acute beroerte" },
-{ id: "k-neu-03", vak: "Neurologie", tag: "Beroerte", v: "Welke uitwerking hoort bij een herseninfarct of TIA?", a: "Beeldvorming van hersenen en vaten, ECG met ritmemonitoring (verlengd bij vermoeden van voorkamerfibrillatie), echocardiografie bij verdenking op cardiale emboliebron, lipiden en glycemie, en bij jonge patiënten uitgebreidere uitwerking. Start secundaire preventie onmiddellijk.", br: "ESO secundaire preventie" },
-{ id: "k-neu-04", vak: "Neurologie", tag: "Beroerte", v: "Wat is de secundaire preventie na een niet-cardio-embolisch herseninfarct?", a: "Plaatjesremming (aspirine, clopidogrel, of kortdurend dubbel na een licht infarct of hoogrisico-TIA), een statine in hoge intensiteit, bloeddrukcontrole, diabetesbehandeling, rookstop en beweging. Bij voorkamerfibrillatie: antistolling in plaats van plaatjesremming.", br: "ESO secundaire preventie" },
-{ id: "k-neu-05", vak: "Neurologie", tag: "Bloeding", v: "Wat doe je bij een intracerebrale bloeding?", a: "Bloeddruk gecontroleerd verlagen (systolisch rond 140 mmHg, zonder bruuske dalingen), antistolling onmiddellijk antagoneren (vierfactorenconcentraat bij vitamine-K-antagonist, idarucizumab of andexanet bij DOAC), neurochirurgisch overleg, en bewaking van bewustzijn en hersendruk.", br: "ESO intracerebrale bloeding" },
-{ id: "k-neu-06", vak: "Neurologie", tag: "Hoofdpijn", v: "Welke rode vlaggen bij hoofdpijn vragen onmiddellijk onderzoek?", a: "Donderslaghoofdpijn, koorts met nekstijfheid, focale uitval of bewustzijnsdaling, papiloedeem, begin boven 50 jaar, hoofdpijn bij immuunsuppressie of maligniteit, en verergering bij hoesten of houdingsverandering. Donderslaghoofdpijn: CT en bij twijfel lumbaalpunctie of CT-angiografie.", br: "EAN/IHS hoofdpijn" },
-{ id: "k-neu-07", vak: "Neurologie", tag: "Hoofdpijn", v: "Wat is de aanvalsbehandeling en de preventie van migraine?", a: "Aanval: NSAID of triptaan, eventueel gecombineerd, vroeg ingenomen; gepanten en ditanen als alternatief. Preventie bij frequente aanvallen: bètablokker, candesartan, topiramaat, amitriptyline, of CGRP-gerichte behandeling. Beperk de innamefrequentie om medicatieovergebruikshoofdpijn te vermijden.", br: "EAN/EHF migrainerichtlijnen" },
-{ id: "k-neu-08", vak: "Neurologie", tag: "Epilepsie", v: "Wanneer start je anti-epileptica na een eerste insult?", a: "Bij een hoog recidiefrisico: epileptiforme afwijkingen op EEG, een structurele letsel op beeldvorming, een nachtelijk insult, of een doorgemaakt insult in de voorgeschiedenis. Bespreek ook rijgeschiktheid en veiligheidsadviezen bij elke patiënt.", br: "ILAE; EAN" },
-{ id: "k-neu-09", vak: "Neurologie", tag: "Epilepsie", v: "Hoe behandel je status epilepticus?", a: "0 tot 5 minuten: benzodiazepine in adequate dosis (lorazepam 4 mg IV, diazepam 10 mg IV, of midazolam 10 mg buccaal of intramusculair), één keer herhaalbaar. 5 tot 20 minuten: levetiracetam 60 mg/kg, valproaat 40 mg/kg of (fos)fenytoïne 20 mg/kg. 20 tot 40 minuten: intubatie en anesthesie met continu EEG.", br: "ILAE/EAN status epilepticus" },
-{ id: "k-neu-10", vak: "Neurologie", tag: "Neuromusculair", v: "Welke presentatie past bij het syndroom van Guillain-Barré?", a: "Progressieve, meestal symmetrische zwakte met areflexie, vaak na een infectie, met eiwit-cel-dissociatie in het hersenvocht na ongeveer een week. Monitor vitale capaciteit en slikfunctie: respiratoir falen komt sluipend. Behandeling: immunoglobulinen of plasmawisseling, geen corticoïden.", br: "EAN/PNS Guillain-Barré" },
-{ id: "k-neu-11", vak: "Neurologie", tag: "Neuromusculair", v: "Wat is een myasthene crisis en welke medicatie moet je vermijden?", a: "Respiratoir falen of ernstige bulbaire zwakte bij myasthenia gravis, vaak uitgelokt door infectie, chirurgie of medicatie. Vermijd aminoglycosiden, fluorochinolonen, macroliden, magnesium, bètablokkers en bepaalde spierrelaxantia. Behandeling: immunoglobulinen of plasmawisseling plus ademhalingsondersteuning.", br: "EAN/EFNS myasthenia gravis" },
-{ id: "k-neu-12", vak: "Neurologie", tag: "Infectie", v: "Welke klinische kenmerken onderscheiden encefalitis van meningitis?", a: "Meningitis: hoofdpijn, koorts, nekstijfheid, zonder veranderd denken. Encefalitis: bewustzijnsdaling, gedragsverandering, insulten of focale uitval. Bij verdenking op encefalitis start je aciclovir empirisch en vraag je MRI en EEG naast de lumbaalpunctie.", br: "ESCMID/IDSA encefalitis" },
-{ id: "k-neu-13", vak: "Neurologie", tag: "Druk", v: "Welke tekenen wijzen op verhoogde intracraniële druk?", a: "Hoofdpijn die 's nachts of bij het bukken verergert, braken, papiloedeem, bewustzijnsdaling, pupilafwijkingen, en de trias van Cushing (hypertensie, bradycardie, onregelmatige ademhaling) als laat en alarmerend teken.", br: "Neurologische en neuro-intensieve richtlijnen" },
-{ id: "k-neu-14", vak: "Neurologie", tag: "Duizeligheid", v: "Hoe onderscheid je een centrale van een perifere oorzaak bij acute vertigo?", a: "Met het HINTS-onderzoek bij een acuut vestibulair syndroom: een normale head impulse, richtingwisselende nystagmus of een afwijkende skew deviation wijzen op centraal. HINTS is in ervaren handen gevoeliger dan vroege MRI voor een infarct in de achterste circulatie.", br: "EAN/Bárány Society vestibulaire syndromen" },
-{ id: "k-neu-15", vak: "Neurologie", tag: "Ruggenmerg", v: "Welke tekenen wijzen op een ruggenmergcompressie of cauda-equinasyndroom?", a: "Bilaterale uitstralende pijn, zadelanesthesie, blaas- of darmstoornis, progressieve krachtvermindering, en een niveau bij het sensibel onderzoek. Dit vraagt onmiddellijke MRI en spoedoverleg; bij maligniteit tegelijk dexamethason starten.", br: "NICE/ESMO ruggenmergcompressie" },
-{ id: "k-neu-16", vak: "Neurologie", tag: "Parkinson", v: "Welke rode vlaggen pleiten tegen idiopathische ziekte van Parkinson?", a: "Vroege vallen, snelle progressie, vroege dementie, vroege autonome stoornis, symmetrie, cerebellaire of piramidale tekens, blikparese, en slechte respons op levodopa. Die wijzen op een atypisch parkinsonisme of op medicamenteus parkinsonisme.", br: "MDS-criteria; EAN" },
-{ id: "k-neu-17", vak: "Neurologie", tag: "Neuropathie", v: "Welke uitwerking hoort bij een perifere polyneuropathie?", a: "Glycemie en HbA1c, vitamine B12 met methylmalonzuur, schildklier, nierfunctie, eiwitelektroforese met immunofixatie, en een alcohol- en medicatie-anamnese. Bij snel progressieve, asymmetrische of motorisch overheersende beelden: dringend neurologisch advies.", br: "EAN/PNS polyneuropathie" },
-{ id: "k-neu-18", vak: "Neurologie", tag: "Coma", v: "Hoe benader je een patiënt met bewustzijnsdaling?", a: "ABCDE, glycemie onmiddellijk, dan pupillen, hersenstamreflexen, motorische respons en ademhalingspatroon. Overweeg naloxon bij opioïdverdenking en thiamine vóór glucose bij alcoholgebruik. Beeldvorming en lumbaalpunctie volgen op de stabilisatie, niet omgekeerd.", br: "ERC/EAN; ESICM" },
+/* ---------------- NEUROLOGISCHE ONDERWERPEN DIE INTERNISTISCH RELEVANT ZIJN ---------------- */
+{ id: "k-neu-03", vak: "Cardiologie", tag: "Emboliebron", v: "Welke uitwerking hoort bij een herseninfarct of TIA?", a: "Beeldvorming van hersenen en vaten, ECG met ritmemonitoring (verlengd bij vermoeden van voorkamerfibrillatie), echocardiografie bij verdenking op cardiale emboliebron, lipiden en glycemie, en bij jonge patiënten uitgebreidere uitwerking. Start secundaire preventie onmiddellijk.", br: "ESO secundaire preventie" },
+{ id: "k-neu-04", vak: "Cardiologie", tag: "Secundaire preventie", v: "Wat is de secundaire preventie na een niet-cardio-embolisch herseninfarct?", a: "Plaatjesremming (aspirine, clopidogrel, of kortdurend dubbel na een licht infarct of hoogrisico-TIA), een statine in hoge intensiteit, bloeddrukcontrole, diabetesbehandeling, rookstop en beweging. Bij voorkamerfibrillatie: antistolling in plaats van plaatjesremming.", br: "ESO secundaire preventie" },
+{ id: "k-neu-05", vak: "Klinische basis", tag: "Antistolling", v: "Hoe antagoneer je antistolling bij een intracraniële bloeding?", a: "Onmiddellijk: vierfactorenprothrombinecomplexconcentraat plus vitamine K bij een vitamine-K-antagonist, idarucizumab bij dabigatran, andexanet alfa (of vierfactorenconcentraat) bij factor-Xa-remmers. Daarnaast de bloeddruk gecontroleerd verlagen naar systolisch rond 140 mmHg zonder bruuske dalingen, en neurochirurgisch overleg.", br: "ESO intracerebrale bloeding" },
+{ id: "k-neu-09", vak: "Intensieve zorg", tag: "Status epilepticus", v: "Hoe behandel je status epilepticus?", a: "0 tot 5 minuten: benzodiazepine in adequate dosis (lorazepam 4 mg IV, diazepam 10 mg IV, of midazolam 10 mg buccaal of intramusculair), één keer herhaalbaar. 5 tot 20 minuten: levetiracetam 60 mg/kg, valproaat 40 mg/kg of (fos)fenytoïne 20 mg/kg. 20 tot 40 minuten: intubatie en anesthesie met continu EEG.", br: "ILAE/EAN status epilepticus" },
+{ id: "k-neu-11", vak: "Intensieve zorg", tag: "Neuromusculair", v: "Wat is een myasthene crisis en welke medicatie moet je vermijden?", a: "Respiratoir falen of ernstige bulbaire zwakte bij myasthenia gravis, vaak uitgelokt door infectie, chirurgie of medicatie. Vermijd aminoglycosiden, fluorochinolonen, macroliden, magnesium, bètablokkers en bepaalde spierrelaxantia. Behandeling: immunoglobulinen of plasmawisseling plus ademhalingsondersteuning.", br: "EAN/EFNS myasthenia gravis" },
+{ id: "k-neu-12", vak: "Infectiologie", tag: "Meningitis", v: "Welke klinische kenmerken onderscheiden encefalitis van meningitis?", a: "Meningitis: hoofdpijn, koorts, nekstijfheid, zonder veranderd denken. Encefalitis: bewustzijnsdaling, gedragsverandering, insulten of focale uitval. Bij verdenking op encefalitis start je aciclovir empirisch en vraag je MRI en EEG naast de lumbaalpunctie.", br: "ESCMID/IDSA encefalitis" },
+{ id: "k-neu-13", vak: "Intensieve zorg", tag: "Hersendruk", v: "Welke tekenen wijzen op verhoogde intracraniële druk?", a: "Hoofdpijn die 's nachts of bij het bukken verergert, braken, papiloedeem, bewustzijnsdaling, pupilafwijkingen, en de trias van Cushing (hypertensie, bradycardie, onregelmatige ademhaling) als laat en alarmerend teken.", br: "Neurologische en neuro-intensieve richtlijnen" },
+{ id: "k-neu-17", vak: "Klinische basis", tag: "Neuropathie", v: "Welke uitwerking hoort bij een perifere polyneuropathie?", a: "Glycemie en HbA1c, vitamine B12 met methylmalonzuur, schildklier, nierfunctie, eiwitelektroforese met immunofixatie, en een alcohol- en medicatie-anamnese. Bij snel progressieve, asymmetrische of motorisch overheersende beelden: dringend neurologisch advies.", br: "EAN/PNS polyneuropathie" },
+{ id: "k-neu-18", vak: "Intensieve zorg", tag: "Bewustzijn", v: "Hoe benader je een patiënt met bewustzijnsdaling?", a: "ABCDE, glycemie onmiddellijk, dan pupillen, hersenstamreflexen, motorische respons en ademhalingspatroon. Overweeg naloxon bij opioïdverdenking en thiamine vóór glucose bij alcoholgebruik. Beeldvorming en lumbaalpunctie volgen op de stabilisatie, niet omgekeerd.", br: "ERC/EAN; ESICM" },
 
 /* ---------------- KLINISCHE BASIS ---------------- */
 { id: "k-bas-01", vak: "Klinische basis", tag: "Zuur-base", v: "Welke zeven stappen doorloop je bij een bloedgas?", a: "pH, dan pCO₂ en bicarbonaat, dan de primaire stoornis benoemen, dan de compensatie toetsen, dan de anion gap bij metabole acidose (gecorrigeerd voor albumine), dan de delta-ratio, en ten slotte de oxygenatie apart beoordelen.", br: "Zuur-base-fysiologie" },
@@ -12020,11 +11775,9 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
           (a.mode === "open" ? "vrije uitwerking" : "vraag per vraag") + "</div></div></button>";
       }).join("");
     }
-    var offlineTxt;
-    if (location.protocol === "file:") offlineTxt = "los offline bestand";
-    else if (("serviceWorker" in navigator) && navigator.serviceWorker.controller) offlineTxt = "offline beschikbaar op dit toestel";
-    else offlineTxt = "offline klaarzetten loopt — blijf even online";
-    h += '<p class="tiny muted center" style="margin:18px 0 6px">' + CASES.length + " casussen in de databank · " + esc(offlineTxt) + "</p>";
+    h += offlinePaneel();
+    h += '<p class="tiny muted center" style="margin:14px 0 6px">' + CASES.length + " long cases · " + ECGS.length +
+      " ECG's · " + IZCASES.length + " IZ-casussen · " + CARDS.length + " flashcards</p>";
     h += '<div class="notice" style="margin-bottom:10px">Oefenmateriaal, geen protocol. Lokale richtlijnen en het protocol van de dienst gaan altijd voor.</div>';
     view.innerHTML = h;
   }
@@ -12787,6 +12540,22 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
     var rIz = srsRij("Intensieve zorg"), sIz = srsStats("Intensieve zorg");
     var openIz = rIz.nieuw.length + rIz.leren.length + rIz.herhalen.length;
+    var st0 = Store.data.stats || {};
+    var nooit = IZCASES.filter(function (c) { return !st0[c.id]; });
+    var pool = nooit.length ? nooit : IZCASES;
+    var rc = pool[Math.floor(Math.random() * pool.length)];
+    if (rc) {
+      h += "<h2>Willekeurige casus</h2>";
+      h += '<div class="card"><div class="chips" style="margin:0 0 8px"><span class="chip accent">' + diffLabel(rc.difficulty) + "</span>" +
+        (nooit.length ? '<span class="chip">nog niet gedaan</span>' : '<span class="chip">opnieuw</span>') + "</div>";
+      h += '<h2 style="margin-top:2px">' + esc(rc.title) + "</h2>";
+      h += '<p class="muted">' + esc(rc.oneLiner) + "</p>";
+      h += '<div class="btn-row" style="margin-top:12px">' +
+        '<button class="btn" data-start="' + esc(rc.id) + '" data-mode="open">Vrije uitwerking</button>' +
+        '<button class="btn ghost" data-start="' + esc(rc.id) + '" data-mode="mcq">Vraag per vraag</button>' +
+        '<button class="btn ghost" id="izShuffle">Andere casus</button></div></div>';
+    }
+
     h += "<h2>Flashcards intensieve zorg</h2>";
     h += '<div class="card"><div class="fc-counts" style="margin-top:0"><span class="fc-n">' + rIz.nieuw.length + " nieuw</span>" +
       '<span class="fc-l">' + rIz.leren.length + " leren</span>" +
@@ -13040,10 +12809,62 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
     h += "<h2>Instellingen</h2>";
     h += '<div class="card flat"><p class="small" style="margin-top:0">Nieuwe kaarten per dag</p><div class="btn-row">' +
-      [5, 10, 20, 40].map(function (n) {
+      [10, 20, 50, 100].map(function (n) {
         return '<button class="btn ' + (srsLimiet() === n ? "" : "ghost") + ' sm" data-fclim="' + n + '">' + n + "</button>";
       }).join("") + "</div></div>";
     view.innerHTML = h;
+  }
+
+
+  /* ================= OFFLINE ================= */
+  var OFFLINE = { staat: "onbekend" };
+
+  function offlinePaneel() {
+    var o = OFFLINE, h = '<div class="card flat offline-card">';
+    var tekst, knop = "";
+    if (o.staat === "bestand") tekst = "Dit is het losse bestand: alles zit erin en werkt zonder internet.";
+    else if (o.staat === "nvt") tekst = "Deze weergave kan niets offline bewaren. Gebruik de geïnstalleerde app of het losse bestand.";
+    else if (o.staat === "klaar") tekst = "Volledig offline beschikbaar: alle " + o.totaal + " onderdelen staan op dit toestel.";
+    else if (o.staat === "deels") { tekst = "Gedeeltelijk offline: " + o.ok + " van de " + o.totaal + " onderdelen staan klaar."; knop = "Rest ophalen"; }
+    else if (o.staat === "bezig") { tekst = "Offline klaarzetten loopt. Blijf even online."; knop = "Nu klaarzetten"; }
+    else tekst = "Offline-status wordt nagekeken…";
+    h += '<div class="offline-row"><span class="offline-dot ' + (o.staat === "klaar" || o.staat === "bestand" ? "ok" : (o.staat === "nvt" ? "no" : "busy")) + '"></span>' +
+      '<span class="small">' + esc(tekst) + "</span></div>";
+    if (knop) h += '<div class="btn-row" style="margin-top:10px"><button class="btn ghost sm" id="offNu">' + knop + "</button></div>";
+    return h + "</div>";
+  }
+
+  function offlineVraag(type, cb) {
+    if (location.protocol === "file:") { OFFLINE = { staat: "bestand" }; return cb(); }
+    if (!("serviceWorker" in navigator) || window.__swGeblokkeerd) { OFFLINE = { staat: "nvt" }; return cb(); }
+    var klaar = false;
+    var fout = function () { if (!klaar) { klaar = true; OFFLINE = { staat: "bezig" }; cb(); } };
+    setTimeout(fout, type === "precache" ? 25000 : 4000);
+    navigator.serviceWorker.ready.then(function () {
+      var ctrl = navigator.serviceWorker.controller;
+      if (!ctrl) return fout();
+      var ch = new MessageChannel();
+      ch.port1.onmessage = function (ev) {
+        if (klaar) return;
+        klaar = true;
+        var d = ev.data || {};
+        OFFLINE = { staat: d.missing ? "deels" : "klaar", ok: d.ok, totaal: d.total };
+        cb();
+      };
+      try { ctrl.postMessage({ type: type }, [ch.port2]); } catch (err) { fout(); }
+    }).catch(fout);
+  }
+
+  function offlineInit() {
+    offlineVraag("status", function () {
+      if (OFFLINE.staat === "deels" || OFFLINE.staat === "bezig") {
+        // zelf aanvullen zonder dat de gebruiker iets moet doen
+        offlineVraag("precache", function () { if (tab === "home" && !current) render(); });
+      } else if (tab === "home" && !current) render();
+    });
+    if (navigator.storage && navigator.storage.persist) {
+      navigator.storage.persisted().then(function (p) { if (!p) navigator.storage.persist(); }).catch(function () {});
+    }
   }
 
   /* ---------------- router ---------------- */
@@ -13144,6 +12965,12 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     var fv = e.target.closest("[data-fcvak]");
     if (fv) { startKaarten(fv.dataset.fcvak, false); return; }
     if (e.target.id === "fcIz") { startKaarten("Intensieve zorg", true); return; }
+    if (e.target.id === "izShuffle") { renderIz(); scrollTop(); return; }
+    if (e.target.id === "offNu") {
+      e.target.disabled = true; e.target.textContent = "Bezig…";
+      offlineVraag("precache", function () { if (tab === "home" && !current) render(); });
+      return;
+    }
     var fl = e.target.closest("[data-fclim]");
     if (fl) { Store.data.srsLimiet = Number(fl.dataset.fclim); Store.push(); renderCards(); return; }
 
@@ -13179,7 +13006,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     });
   }
 
-  Store.init(function () { render(); });
+  Store.init(function () { render(); offlineInit(); });
 })();
 
 </script>
@@ -13187,7 +13014,9 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   /* offline beschikbaar maken; stilletjes negeren waar het niet kan */
   if ("serviceWorker" in navigator) {
     window.addEventListener("load", function () {
-      navigator.serviceWorker.register("sw.js").catch(function () {});
+      navigator.serviceWorker.register("sw.js").then(function (reg) {
+        if (reg && reg.update) setTimeout(function () { reg.update(); }, 1500);
+      }).catch(function () { window.__swGeblokkeerd = true; });
     });
   }
 </script>
