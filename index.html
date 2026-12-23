@@ -9,7 +9,7 @@
 <meta name="theme-color" content="#11141a" media="(prefers-color-scheme: dark)">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Long Cases">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
@@ -107,12 +107,13 @@
   /* ---------- top bar ---------- */
   header.top {
     position: sticky; top: 0; z-index: 30;
-    padding-top: env(safe-area-inset-top);
+    padding-top: max(env(safe-area-inset-top), 2px);
     background: color-mix(in srgb, var(--bg) 88%, transparent);
     backdrop-filter: saturate(140%) blur(10px);
     border-bottom: 1px solid var(--line);
   }
-  .top-inner { display: flex; align-items: center; gap: 10px; min-height: 54px; }
+  .top-inner { display: flex; align-items: center; gap: 8px; min-height: 54px; }
+  .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .brand { font-weight: 650; letter-spacing: -.01em; font-size: 15px; }
   .brand span { color: var(--text-3); font-weight: 500; }
   .spacer { flex: 1; }
@@ -174,8 +175,8 @@
 
   /* ---------- kopknoppen en instellingenblad ---------- */
   .icon-btn {
-    flex: none; width: 38px; height: 38px; border-radius: 10px; cursor: pointer;
-    background: none; border: 0; color: var(--text-2);
+    flex: none; width: 40px; height: 40px; border-radius: 11px; cursor: pointer;
+    background: var(--surface); border: 1px solid var(--line); color: var(--text);
     display: flex; align-items: center; justify-content: center; padding: 0;
   }
   .icon-btn[hidden] { display: none; }
@@ -11580,6 +11581,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   var IZCASES = (window.VBN_IZ || []).slice();
   var IZINFO = (window.VBN_IZINFO || []).slice();
   var CARDS = (window.VBN_CARDS || []).slice();
+  var VERSIE = "v9";
 
   /* thema zo vroeg mogelijk zetten, vóór de eerste tekening */
   function zetThema(t) {
@@ -11847,7 +11849,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     }
     h += offlinePaneel();
     h += '<p class="tiny muted center" style="margin:14px 0 6px">' + CASES.length + " long cases · " + ECGS.length +
-      " ECG's · " + IZCASES.length + " IZ-casussen · " + CARDS.length + " flashcards</p>";
+      " ECG's · " + IZCASES.length + " IZ-casussen · " + CARDS.length + " flashcards · " + VERSIE + "</p>";
     h += '<div class="notice" style="margin-bottom:10px">Oefenmateriaal, geen protocol. Lokale richtlijnen en het protocol van de dienst gaan altijd voor.</div>';
     view.innerHTML = h;
   }
