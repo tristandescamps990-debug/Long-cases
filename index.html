@@ -198,8 +198,12 @@
   .ask-sheet textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
   .ask-answer {
     margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line);
-    font-size: 15px; line-height: 1.6;
+    font-size: 15px; line-height: 1.6; white-space: pre-wrap;
   }
+  .ask-bron { margin-top: 12px; font-size: 13px; }
+  .ask-bron .lbl { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); margin-bottom: 4px; }
+  .ask-bron a { color: var(--accent-text, var(--accent)); text-decoration: none; }
+  .ask-bron a:hover { text-decoration: underline; }
   .chip-btn {
     font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px;
     border: 1px solid var(--line); background: var(--bg); color: var(--text-3);
@@ -11619,7 +11623,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   var IZCASES = (window.VBN_IZ || []).slice();
   var IZINFO = (window.VBN_IZINFO || []).slice();
   var CARDS = (window.VBN_CARDS || []).slice();
-  var VERSIE = "v11";
+  var VERSIE = "v12";
 
   /* thema zo vroeg mogelijk zetten, vóór de eerste tekening */
   function zetThema(t) {
@@ -13073,14 +13077,14 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       localStorage.setItem("vbn_proxy_key", key || "");
     } catch (e) {}
   }
-  function proxyVraag(sys, inhoud) {
+  function proxyVraag(inhoud, _ongebruikt) {
     var c = proxyCfg();
     var ctrl = new AbortController();
     var tijd = setTimeout(function () { ctrl.abort(); }, 60000);
     return fetch(c.url, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-App-Key": c.key },
-      body: JSON.stringify({ system: sys, messages: [{ role: "user", content: inhoud }] }),
+      body: JSON.stringify({ messages: [{ role: "user", content: inhoud }] }),
       signal: ctrl.signal
     }).then(function (r) {
       clearTimeout(tijd);
@@ -13091,7 +13095,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     });
   }
 
-  var ASK = { vraag: "", antwoord: "", bezig: false, fout: "", context: true };
+  var ASK = { vraag: "", antwoord: "", bronnen: [], bezig: false, fout: "", context: true, web: false, zoekenKan: false };
 
   function askContext() {
     if (!current) {
@@ -13129,8 +13133,10 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       "ga recht op de vraag af, gebruik de huidige Europese en Belgische richtlijnen, en noem de richtlijn waar dat helpt " +
       "(bijvoorbeeld ESC 2024 of KDIGO 2024). Geef geen verzonnen referenties of cijfers: als je iets niet zeker weet, zeg dat. " +
       "Gebruik korte alinea's, geen opsomming tenzij ze echt helpt, en geen inleidende beleefdheden.";
-    var u = ctx.tekst ? ctx.tekst + "\n\nVraag: " + vraag : vraag;
-    return [{ role: "system", content: sys }, { role: "user", content: u }];
+    var u = sys + "\n\n";
+    if (ctx.tekst) u += "Situatie in de app:\n" + ctx.tekst + "\n\n";
+    u += "Vraag van de student: " + vraag;
+    return u;
   }
 
   function askOpen() {
@@ -13143,15 +13149,26 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       h += '<div class="row" style="margin-bottom:8px"><button class="chip-btn' + (ASK.context ? " on" : "") + '" id="askCtx">' +
         (ASK.context ? "met context: " : "zonder context: ") + esc(ctx.kort) + "</button></div>";
     }
+    if (ASK.zoekenKan) {
+      h += '<div class="row" style="margin-bottom:8px"><button class="chip-btn' + (ASK.web ? " on" : "") + '" id="askWeb">' +
+        (ASK.web ? "met webzoeken" : "zonder webzoeken") + "</button></div>";
+    }
     h += '<textarea id="askBox" rows="3" placeholder="Bijvoorbeeld: waarom geen piperacilline-tazobactam bij ESBL-bacteriëmie?">' + esc(ASK.vraag) + "</textarea>";
     h += '<div class="row" style="margin-top:10px"><button class="btn" id="askGo"' + (ASK.bezig ? " disabled" : "") + ">" +
       (ASK.bezig ? "Bezig…" : "Vraag") + '</button><button class="btn ghost" id="askDicht">Sluiten</button></div>';
     if (ASK.fout) h += '<p class="small" style="color:var(--bad);margin-top:10px">' + esc(ASK.fout) + "</p>";
-    if (ASK.antwoord) {
-      h += '<div class="ask-answer">' + esc(ASK.antwoord).replace(/\n/g, "<br>") + "</div>";
-      h += '<p class="tiny muted" style="margin-top:8px">Antwoord van een taalmodel: toets het aan je bronnen vóór je ernaar handelt.</p>';
+    if (ASK.antwoord || ASK.bezig) h += '<div class="ask-answer" id="askAns"></div>';
+    if (ASK.bronnen && ASK.bronnen.length) {
+      h += '<div class="ask-bron"><div class="lbl">Bronnen</div>' + ASK.bronnen.map(function (b, i) {
+        var u = String(b.url || "");
+        if (!/^https?:\/\//.test(u)) return "";
+        return '<div><a href="' + esc(u) + '" target="_blank" rel="noopener">' + (i + 1) + ". " + esc(b.title || u) + "</a></div>";
+      }).join("") + "</div>";
     }
+    if (ASK.antwoord) h += '<p class="tiny muted" style="margin-top:8px">Antwoord van een taalmodel: toets het aan je bronnen vóór je ernaar handelt.</p>';
     sh.innerHTML = h;
+    var ans = document.getElementById("askAns");
+    if (ans) ans.textContent = ASK.antwoord || "Claude denkt na…";
     sh.hidden = false;
     if (bg) bg.hidden = false;
     var box = document.getElementById("askBox");
@@ -13190,16 +13207,28 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
     getSample().then(function (fn) {
       if (fn) {
-        return fn(pr, { modelTier: "default", cache: false }).then(function (res) {
-          gelukt(res && res.text ? res.text : "(geen antwoord)");
+        var opts = {
+          modelTier: "default",
+          cache: false,
+          onText: function (ev) {
+            ASK.antwoord = ev && ev.text ? ev.text : "";
+            var el = document.getElementById("askAns");
+            if (el) el.textContent = ASK.antwoord || "Claude denkt na…"; else askOpen();
+          }
+        };
+        if (ASK.web && ASK.zoekenKan) opts.webSearch = true;
+        return fn(pr, opts).then(function (res) {
+          ASK.bronnen = (res && res.sources) ? res.sources : [];
+          gelukt(res && res.text ? res.text : (ASK.antwoord || "(geen antwoord)"));
         }).catch(function (err) {
           var code = err && err.code;
+          if (code === "not_granted") { mislukt("Je gaf de app geen toestemming om Claude aan te roepen."); return; }
           mislukt(code === "rate_limited" ? "Even te veel aanvragen. Probeer het zo opnieuw."
-            : "Claude antwoordde niet. Probeer het opnieuw.");
+            : ("Claude antwoordde niet" + (err && err.message ? " (" + err.message + ")" : "") + "."));
         });
       }
       if (proxyCfg().url) {
-        return proxyVraag(sys, inhoud).then(gelukt).catch(function (err) {
+        return proxyVraag(pr, "").then(gelukt).catch(function (err) {
           mislukt("Je eigen eindpunt antwoordde niet (" + (err && err.message ? err.message : "onbekende fout") +
             "). Kijk de URL en de sleutel na bij Instellingen.");
         });
@@ -13268,7 +13297,21 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
   document.addEventListener("click", function (e) {
     if (e.target.id === "bladDicht") { sluitBlad(); return; }
-    if (e.target.closest("#askFab")) { ASK.fout = ""; askOpen(); return; }
+    if (e.target.closest("#askFab")) {
+      ASK.fout = "";
+      askOpen();
+      if (!ASK.zoekenKan) getSample().then(function (fn) {
+        if (fn && fn.limits) fn.limits().then(function (l) {
+          if (l && l.webSearch && !ASK.zoekenKan) { ASK.zoekenKan = true; var sh = document.getElementById("askSheet"); if (sh && !sh.hidden) askOpen(); }
+        }).catch(function () {});
+      });
+      return;
+    }
+    if (e.target.id === "askWeb") {
+      var bw = document.getElementById("askBox");
+      if (bw) ASK.vraag = bw.value;
+      ASK.web = !ASK.web; askOpen(); return;
+    }
     if (e.target.id === "askDicht") { askSluit(); return; }
     if (e.target.id === "askGo") { askStuur(); return; }
     if (e.target.id === "askCtx") {
@@ -13292,7 +13335,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       if (e.target.id === "pxBewaar") { if (uit) uit.textContent = u.trim() ? "Bewaard." : "Leeggemaakt."; return; }
       if (!u.trim()) { if (uit) uit.textContent = "Vul eerst een URL in."; return; }
       if (uit) uit.textContent = "Testen…";
-      proxyVraag("Antwoord met exact één woord.", "Zeg: werkt").then(function (t) {
+      proxyVraag("Antwoord met exact één woord: werkt").then(function (t) {
         if (uit) uit.textContent = "Werkt: " + t.slice(0, 40);
       }).catch(function (err) {
         if (uit) uit.textContent = "Lukt niet: " + (err && err.message ? err.message : "onbekende fout");
