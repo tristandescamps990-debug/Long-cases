@@ -185,6 +185,11 @@
   .ask-fab svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .ask-fab:active { transform: translateY(1px); }
   .ask-fab:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .sheet input[type="url"], .sheet input[type="password"] {
+    width: 100%; font: inherit; font-size: 14px; padding: 9px 11px;
+    border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  .sheet input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
   .ask-sheet textarea {
     width: 100%; font: inherit; font-size: 15px; line-height: 1.5; resize: vertical;
     padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line);
@@ -11614,7 +11619,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   var IZCASES = (window.VBN_IZ || []).slice();
   var IZINFO = (window.VBN_IZINFO || []).slice();
   var CARDS = (window.VBN_CARDS || []).slice();
-  var VERSIE = "v10";
+  var VERSIE = "v11";
 
   /* thema zo vroeg mogelijk zetten, vóór de eerste tekening */
   function zetThema(t) {
@@ -12082,13 +12087,14 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   }
 
   /* ---------------- open modus (chat) ---------------- */
-  var sampleFn = null, sampleTried = false;
+  var sampleFn = null, sampleTried = false, sampleKlaar = null;   // null = nog onbekend
 
   function getSample() {
     if (sampleTried) return Promise.resolve(sampleFn);
     sampleTried = true;
-    if (!window.claude || !window.claude.use) return Promise.resolve(null);
-    return window.claude.use("sample").then(function (s) { sampleFn = s; return s; }).catch(function () { return null; });
+    if (!window.claude || !window.claude.use) { sampleKlaar = false; return Promise.resolve(null); }
+    return window.claude.use("sample").then(function (s) { sampleFn = s; sampleKlaar = !!s; return s; })
+      .catch(function () { sampleKlaar = false; return null; });
   }
 
   function startOpen(c) {
@@ -12961,6 +12967,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   }
 
   function offlineInit() {
+    getSample();
     offlineVraag("status", function () {
       if (OFFLINE.staat === "deels" || OFFLINE.staat === "bezig") {
         // zelf aanvullen zonder dat de gebruiker iets moet doen
@@ -13021,6 +13028,20 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       (o.staat === "klaar" || o.staat === "bestand" || o.staat === "nvt" ? "" :
         '<div class="row"><button class="btn ghost sm" id="offNu">Nu klaarzetten</button></div>') + "</div>";
 
+    var pc = proxyCfg();
+    h += '<div class="grp"><div class="lbl">Antwoorden in de app</div>';
+    if (sampleKlaar === true) {
+      h += '<p class="small" style="margin:0">Deze weergave bereikt Claude rechtstreeks: de vraagknop werkt zonder instellingen.</p>';
+    } else {
+      h += '<p class="small" style="margin:0 0 8px">Een geïnstalleerde app kan Claude niet zelf bereiken. Vul hier je eigen eindpunt in (zie het bestand met de uitleg) en de vraagknop antwoordt ook hier.</p>';
+      h += '<input id="pxUrl" type="url" inputmode="url" autocomplete="off" placeholder="https://…workers.dev" value="' + esc(pc.url) + '">';
+      h += '<input id="pxKey" type="password" autocomplete="off" placeholder="sleutel" value="' + esc(pc.key) + '" style="margin-top:7px">';
+      h += '<div class="row" style="margin-top:8px"><button class="btn ghost sm" id="pxBewaar">Bewaren</button>' +
+        '<button class="btn ghost sm" id="pxTest">Testen</button></div>';
+      h += '<p class="tiny muted" id="pxUitslag" style="margin:8px 0 0">' + (pc.url ? "Eindpunt ingesteld." : "Nog niet ingesteld.") + "</p>";
+    }
+    h += "</div>";
+
     h += '<div class="grp"><div class="lbl">In de app</div><p class="small" style="margin:0">' +
       CASES.length + " long cases · " + ECGS.length + " ECG's · " + IZCASES.length + " IZ-casussen · " +
       IZINFO.length + " naslagkaarten · " + CARDS.length + " flashcards</p></div>";
@@ -13040,6 +13061,36 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
 
   /* ================= VRAAG AAN CLAUDE ================= */
+  function proxyCfg() {
+    try {
+      return { url: (localStorage.getItem("vbn_proxy_url") || "").trim(),
+               key: (localStorage.getItem("vbn_proxy_key") || "").trim() };
+    } catch (e) { return { url: "", key: "" }; }
+  }
+  function proxyZet(url, key) {
+    try {
+      localStorage.setItem("vbn_proxy_url", url || "");
+      localStorage.setItem("vbn_proxy_key", key || "");
+    } catch (e) {}
+  }
+  function proxyVraag(sys, inhoud) {
+    var c = proxyCfg();
+    var ctrl = new AbortController();
+    var tijd = setTimeout(function () { ctrl.abort(); }, 60000);
+    return fetch(c.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-App-Key": c.key },
+      body: JSON.stringify({ system: sys, messages: [{ role: "user", content: inhoud }] }),
+      signal: ctrl.signal
+    }).then(function (r) {
+      clearTimeout(tijd);
+      return r.json().catch(function () { throw new Error("onleesbaar antwoord"); }).then(function (j) {
+        if (!r.ok || j.error) throw new Error(j.error || ("status " + r.status));
+        return j.text || "(geen antwoord)";
+      });
+    });
+  }
+
   var ASK = { vraag: "", antwoord: "", bezig: false, fout: "", context: true };
 
   function askContext() {
@@ -13119,33 +13170,41 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     if (!v) return;
     ASK.vraag = v; ASK.fout = ""; ASK.antwoord = ""; ASK.bezig = true;
     askOpen();
-    getSample().then(function (fn) {
-      if (!fn) {
-        ASK.bezig = false;
-        ASK.fout = "Deze versie van de app kan Claude niet rechtstreeks bereiken. Kopieer je vraag en stel ze in de Claude-app.";
-        askOpen();
-        var sh = document.getElementById("askSheet");
-        if (sh) {
-          var extra = document.createElement("div");
-          extra.className = "row";
-          extra.style.marginTop = "10px";
-          extra.innerHTML = '<button class="btn ghost sm" id="askKopieer">Vraag kopiëren</button>' +
-            '<a class="btn ghost sm" href="https://claude.ai/new" target="_blank" rel="noopener">Claude openen</a>';
-          sh.appendChild(extra);
-        }
-        return;
+
+    var pr = askPrompt(v);
+    var sys = pr[0].content, inhoud = pr[1].content;
+
+    function gelukt(t) { ASK.bezig = false; ASK.antwoord = t; askOpen(); }
+    function mislukt(bericht) {
+      ASK.bezig = false; ASK.fout = bericht; askOpen();
+      var sh = document.getElementById("askSheet");
+      if (sh) {
+        var extra = document.createElement("div");
+        extra.className = "row";
+        extra.style.marginTop = "10px";
+        extra.innerHTML = '<button class="btn ghost sm" id="askKopieer">Vraag kopiëren</button>' +
+          '<a class="btn ghost sm" href="https://claude.ai/new" target="_blank" rel="noopener">Claude openen</a>';
+        sh.appendChild(extra);
       }
-      fn(askPrompt(v), { modelTier: "default", cache: false }).then(function (res) {
-        ASK.bezig = false;
-        ASK.antwoord = (res && res.text) ? res.text : "(geen antwoord)";
-        askOpen();
-      }).catch(function (err) {
-        ASK.bezig = false;
-        var code = err && err.code;
-        ASK.fout = code === "rate_limited" ? "Even te veel aanvragen. Probeer het zo opnieuw."
-          : "Claude antwoordde niet. Probeer het opnieuw, of stel de vraag in de Claude-app.";
-        askOpen();
-      });
+    }
+
+    getSample().then(function (fn) {
+      if (fn) {
+        return fn(pr, { modelTier: "default", cache: false }).then(function (res) {
+          gelukt(res && res.text ? res.text : "(geen antwoord)");
+        }).catch(function (err) {
+          var code = err && err.code;
+          mislukt(code === "rate_limited" ? "Even te veel aanvragen. Probeer het zo opnieuw."
+            : "Claude antwoordde niet. Probeer het opnieuw.");
+        });
+      }
+      if (proxyCfg().url) {
+        return proxyVraag(sys, inhoud).then(gelukt).catch(function (err) {
+          mislukt("Je eigen eindpunt antwoordde niet (" + (err && err.message ? err.message : "onbekende fout") +
+            "). Kijk de URL en de sleutel na bij Instellingen.");
+        });
+      }
+      mislukt("Deze versie kan Claude niet rechtstreeks bereiken. Stel bij Instellingen je eigen eindpunt in, of kopieer de vraag naar de Claude-app.");
     });
   }
 
@@ -13225,6 +13284,21 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     }
     var th = e.target.closest("[data-thema]");
     if (th) { zetThema(th.dataset.thema); Store.data.thema = th.dataset.thema; Store.push(); openBlad(); return; }
+    if (e.target.id === "pxBewaar" || e.target.id === "pxTest") {
+      var u = (document.getElementById("pxUrl") || {}).value || "";
+      var k = (document.getElementById("pxKey") || {}).value || "";
+      proxyZet(u.trim(), k.trim());
+      var uit = document.getElementById("pxUitslag");
+      if (e.target.id === "pxBewaar") { if (uit) uit.textContent = u.trim() ? "Bewaard." : "Leeggemaakt."; return; }
+      if (!u.trim()) { if (uit) uit.textContent = "Vul eerst een URL in."; return; }
+      if (uit) uit.textContent = "Testen…";
+      proxyVraag("Antwoord met exact één woord.", "Zeg: werkt").then(function (t) {
+        if (uit) uit.textContent = "Werkt: " + t.slice(0, 40);
+      }).catch(function (err) {
+        if (uit) uit.textContent = "Lukt niet: " + (err && err.message ? err.message : "onbekende fout");
+      });
+      return;
+    }
     if (e.target.id === "wisVoortgang") {
       if (confirm("Voortgang wissen? Je reeks, scores en de planning van de flashcards verdwijnen van dit toestel.")) {
         Store.data.days = []; Store.data.stats = {}; Store.data.attempts = [];
