@@ -1,5 +1,5 @@
 /* Offline-opslag voor de GitHub Pages-versie. */
-var CACHE = "longcases-pages-v7";
+var CACHE = "longcases-pages-v8";
 var ASSETS = ["./", "index.html", "manifest.json", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 self.addEventListener("install", function (e) {
   e.waitUntil(caches.open(CACHE).then(function (c) {

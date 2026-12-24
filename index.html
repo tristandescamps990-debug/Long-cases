@@ -173,6 +173,34 @@
   .offline-dot.no { background: var(--text-3); }
 
 
+
+  /* ---------- vraag aan Claude ---------- */
+  .ask-fab {
+    position: fixed; right: 14px; z-index: 45; cursor: pointer;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    display: inline-flex; align-items: center; gap: 7px;
+    padding: 10px 15px 10px 12px; border-radius: 999px; font: inherit; font-weight: 650; font-size: 14px;
+    background: var(--accent); color: #fff; border: 0; box-shadow: 0 6px 18px rgba(0,0,0,.22);
+  }
+  .ask-fab svg { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .ask-fab:active { transform: translateY(1px); }
+  .ask-fab:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  .ask-sheet textarea {
+    width: 100%; font: inherit; font-size: 15px; line-height: 1.5; resize: vertical;
+    padding: 10px 12px; border-radius: 11px; border: 1px solid var(--line);
+    background: var(--bg); color: var(--text);
+  }
+  .ask-sheet textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+  .ask-answer {
+    margin-top: 14px; padding-top: 13px; border-top: 1px solid var(--line);
+    font-size: 15px; line-height: 1.6;
+  }
+  .chip-btn {
+    font: inherit; font-size: 12px; cursor: pointer; padding: 4px 10px; border-radius: 999px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text-3);
+  }
+  .chip-btn.on { border-color: var(--accent); color: var(--accent-text, var(--accent)); background: color-mix(in srgb, var(--accent) 9%, var(--bg)); }
+
   /* ---------- kopknoppen en instellingenblad ---------- */
   .icon-btn {
     flex: none; width: 40px; height: 40px; border-radius: 11px; cursor: pointer;
@@ -395,6 +423,11 @@
 </header>
 <div class="sheet-bg" id="sheetBg" hidden></div>
 <div class="sheet" id="sheet" hidden role="dialog" aria-label="Instellingen"></div>
+<div class="sheet ask-sheet" id="askSheet" hidden role="dialog" aria-label="Vraag aan Claude"></div>
+<button class="ask-fab" id="askFab" aria-label="Vraag aan Claude">
+  <svg viewBox="0 0 24 24"><path d="M21 11.5a8.5 8.5 0 0 1-12.2 7.7L3 21l1.9-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg>
+  <span>Vraag</span>
+</button>
 
 <main class="wrap" id="view"></main>
 
@@ -11581,7 +11614,7 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
   var IZCASES = (window.VBN_IZ || []).slice();
   var IZINFO = (window.VBN_IZINFO || []).slice();
   var CARDS = (window.VBN_CARDS || []).slice();
-  var VERSIE = "v9";
+  var VERSIE = "v10";
 
   /* thema zo vroeg mogelijk zetten, vóór de eerste tekening */
   function zetThema(t) {
@@ -13005,6 +13038,117 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
     if (mb) mb.setAttribute("aria-expanded", "true");
   }
 
+
+  /* ================= VRAAG AAN CLAUDE ================= */
+  var ASK = { vraag: "", antwoord: "", bezig: false, fout: "", context: true };
+
+  function askContext() {
+    if (!current) {
+      var namen = { home: "het beginscherm", library: "de lijst met long cases", ecg: "de ECG-bibliotheek",
+                    iz: "het tabblad intensieve zorg", cards: "de flashcards", progress: "zijn voortgang" };
+      return { kort: "", tekst: "De student kijkt naar " + (namen[tab] || "de app") + "." };
+    }
+    if (current.mode === "kaart" && current.kaart) {
+      var k = current.kaart;
+      return { kort: "flashcard · " + k.vak,
+               tekst: "De student is bezig met een flashcard uit " + k.vak + " (" + k.tag + ").\nVoorkant: " + k.v + "\nAchterkant: " + k.a };
+    }
+    if ((current.mode === "ecgrun" || current.mode === "ecglos")) {
+      var e = current.mode === "ecgrun" ? ecgById(current.set.ids[current.idx]) : current.ecg;
+      if (e) return { kort: "ECG · " + e.cat,
+                      tekst: "De student bekijkt een ECG uit de categorie " + e.cat + ".\nContext: " + e.context +
+                             "\nVraag bij het ECG: " + e.vraag + "\nDiagnose volgens de app: " + e.diagnose + "\nBeleid: " + e.beleid };
+    }
+    if (current.ecg && current.mode === "ecglos") return { kort: "ECG", tekst: "" };
+    var c = current.case || current.c || (current.caseId ? byId(current.caseId) : null);
+    if (!c && current.kaart) c = null;
+    if (c) {
+      var t = "De student werkt aan een casus: " + c.title + " (" + c.discipline + ").\nPresentatie: " + c.presentatie +
+              "\nDiagnose volgens de app: " + c.dossier.diagnose;
+      if (current.mode === "mcq" && c.mcq && c.mcq[current.q || 0]) t += "\nHuidige vraag: " + c.mcq[current.q || 0].stem;
+      return { kort: "casus · " + c.discipline, tekst: t };
+    }
+    return { kort: "", tekst: "" };
+  }
+
+  function askPrompt(vraag) {
+    var ctx = ASK.context ? askContext() : { tekst: "" };
+    var sys = "Je helpt een laatstejaars geneeskundestudent in België die zich voorbereidt op de selectieproef " +
+      "inwendige geneeskunde en op een stage intensieve zorg. Antwoord in het Nederlands, bondig en klinisch bruikbaar: " +
+      "ga recht op de vraag af, gebruik de huidige Europese en Belgische richtlijnen, en noem de richtlijn waar dat helpt " +
+      "(bijvoorbeeld ESC 2024 of KDIGO 2024). Geef geen verzonnen referenties of cijfers: als je iets niet zeker weet, zeg dat. " +
+      "Gebruik korte alinea's, geen opsomming tenzij ze echt helpt, en geen inleidende beleefdheden.";
+    var u = ctx.tekst ? ctx.tekst + "\n\nVraag: " + vraag : vraag;
+    return [{ role: "system", content: sys }, { role: "user", content: u }];
+  }
+
+  function askOpen() {
+    var sh = document.getElementById("askSheet"), bg = document.getElementById("sheetBg");
+    if (!sh) return;
+    sluitBlad();
+    var ctx = askContext();
+    var h = '<h3>Vraag aan Claude</h3>';
+    if (ctx.kort) {
+      h += '<div class="row" style="margin-bottom:8px"><button class="chip-btn' + (ASK.context ? " on" : "") + '" id="askCtx">' +
+        (ASK.context ? "met context: " : "zonder context: ") + esc(ctx.kort) + "</button></div>";
+    }
+    h += '<textarea id="askBox" rows="3" placeholder="Bijvoorbeeld: waarom geen piperacilline-tazobactam bij ESBL-bacteriëmie?">' + esc(ASK.vraag) + "</textarea>";
+    h += '<div class="row" style="margin-top:10px"><button class="btn" id="askGo"' + (ASK.bezig ? " disabled" : "") + ">" +
+      (ASK.bezig ? "Bezig…" : "Vraag") + '</button><button class="btn ghost" id="askDicht">Sluiten</button></div>';
+    if (ASK.fout) h += '<p class="small" style="color:var(--bad);margin-top:10px">' + esc(ASK.fout) + "</p>";
+    if (ASK.antwoord) {
+      h += '<div class="ask-answer">' + esc(ASK.antwoord).replace(/\n/g, "<br>") + "</div>";
+      h += '<p class="tiny muted" style="margin-top:8px">Antwoord van een taalmodel: toets het aan je bronnen vóór je ernaar handelt.</p>';
+    }
+    sh.innerHTML = h;
+    sh.hidden = false;
+    if (bg) bg.hidden = false;
+    var box = document.getElementById("askBox");
+    if (box && !ASK.bezig) box.focus();
+  }
+
+  function askSluit() {
+    var sh = document.getElementById("askSheet"), bg = document.getElementById("sheetBg");
+    if (sh) sh.hidden = true;
+    if (bg) bg.hidden = true;
+  }
+
+  function askStuur() {
+    var box = document.getElementById("askBox");
+    var v = box ? box.value.trim() : "";
+    if (!v) return;
+    ASK.vraag = v; ASK.fout = ""; ASK.antwoord = ""; ASK.bezig = true;
+    askOpen();
+    getSample().then(function (fn) {
+      if (!fn) {
+        ASK.bezig = false;
+        ASK.fout = "Deze versie van de app kan Claude niet rechtstreeks bereiken. Kopieer je vraag en stel ze in de Claude-app.";
+        askOpen();
+        var sh = document.getElementById("askSheet");
+        if (sh) {
+          var extra = document.createElement("div");
+          extra.className = "row";
+          extra.style.marginTop = "10px";
+          extra.innerHTML = '<button class="btn ghost sm" id="askKopieer">Vraag kopiëren</button>' +
+            '<a class="btn ghost sm" href="https://claude.ai/new" target="_blank" rel="noopener">Claude openen</a>';
+          sh.appendChild(extra);
+        }
+        return;
+      }
+      fn(askPrompt(v), { modelTier: "default", cache: false }).then(function (res) {
+        ASK.bezig = false;
+        ASK.antwoord = (res && res.text) ? res.text : "(geen antwoord)";
+        askOpen();
+      }).catch(function (err) {
+        ASK.bezig = false;
+        var code = err && err.code;
+        ASK.fout = code === "rate_limited" ? "Even te veel aanvragen. Probeer het zo opnieuw."
+          : "Claude antwoordde niet. Probeer het opnieuw, of stel de vraag in de Claude-app.";
+        askOpen();
+      });
+    });
+  }
+
   /* ---------------- router ---------------- */
   function render() {
     updateStreakChip();
@@ -13047,13 +13191,17 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
       if (sh && !sh.hidden) sluitBlad(); else openBlad();
     });
     var bg = document.getElementById("sheetBg");
-    if (bg) bg.addEventListener("click", sluitBlad);
-    document.addEventListener("keydown", function (e) { if (e.key === "Escape") sluitBlad(); });
+    if (bg) bg.addEventListener("click", function () { sluitBlad(); askSluit(); });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { sluitBlad(); askSluit(); }
+      if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && document.getElementById("askBox")) askStuur();
+    });
     // terugveeg en de hardwareknop gedragen zich als de terugknop in de app
     function duw() { try { history.pushState({ vbn: 1 }, ""); } catch (e) {} }
     duw();
     window.addEventListener("popstate", function () {
-      var sh = document.getElementById("sheet");
+      var sh = document.getElementById("sheet"), as = document.getElementById("askSheet");
+      if (as && !as.hidden) { askSluit(); duw(); return; }
       if (sh && !sh.hidden) { sluitBlad(); duw(); return; }
       if (kanTerug()) { terug(); duw(); }
     });
@@ -13061,6 +13209,20 @@ window.VBN_CARDS = (window.VBN_CARDS || []).concat([
 
   document.addEventListener("click", function (e) {
     if (e.target.id === "bladDicht") { sluitBlad(); return; }
+    if (e.target.closest("#askFab")) { ASK.fout = ""; askOpen(); return; }
+    if (e.target.id === "askDicht") { askSluit(); return; }
+    if (e.target.id === "askGo") { askStuur(); return; }
+    if (e.target.id === "askCtx") {
+      var bx = document.getElementById("askBox");
+      if (bx) ASK.vraag = bx.value;
+      ASK.context = !ASK.context; askOpen(); return;
+    }
+    if (e.target.id === "askKopieer") {
+      var t = askContext().tekst;
+      var tekst = (ASK.context && t ? t + "\n\n" : "") + "Vraag: " + ASK.vraag;
+      if (navigator.clipboard) navigator.clipboard.writeText(tekst).then(function () { e.target.textContent = "Gekopieerd"; });
+      return;
+    }
     var th = e.target.closest("[data-thema]");
     if (th) { zetThema(th.dataset.thema); Store.data.thema = th.dataset.thema; Store.push(); openBlad(); return; }
     if (e.target.id === "wisVoortgang") {
